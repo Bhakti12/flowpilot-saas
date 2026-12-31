@@ -10,6 +10,8 @@ const { notFoundHandler, errorHandler } = require('./configs/error_handler');
 const { setupSwagger } = require('./configs/swagger');
 const authRouter = require('./routers/auth.router');
 const adminRouter = require('./routers/admin.router');
+const billingRouter = require('./routers/billing.router');
+const billingController = require('./controllers/billing.controller');
 
 const app = express();
 
@@ -31,6 +33,7 @@ app.use(
     credentials: true,
   })
 );
+app.post('/api/billing/webhook', express.raw({ type: 'application/json' }), billingController.handleWebhook);
 app.use(express.json({ limit: '1mb' }));
 app.use(express.urlencoded({ extended: true, limit: '1mb' }));
 app.use(cookieParser());
@@ -49,6 +52,7 @@ app.get('/health', (_req, res) => {
 
 app.use('/api/auth', authRouter);
 app.use('/api/admin', adminRouter);
+app.use('/api/billing', billingRouter);
 
 app.use(notFoundHandler);
 app.use(errorHandler);

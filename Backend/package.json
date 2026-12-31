@@ -21,6 +21,7 @@
     "mongoose": "^9.14.2",
     "nodemailer": "^11.4.1",
     "nodemon": "^3.1.15",
+    "stripe": "^23.4.0",
     "swagger-ui-express": "^5.0.1"
   },
   "devDependencies": {

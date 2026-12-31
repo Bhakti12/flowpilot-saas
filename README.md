@@ -9,8 +9,9 @@ FlowPilot is a subscription SaaS application where users sign up, select a billi
 | Layer | Technology |
 | --- | --- |
 | **Frontend** | React 19, React Router, Context API, Vite, Tailwind CSS v4 (`@tailwindcss/vite`), Lucide React, Oxlint |
-| **Backend** | Node.js, Express 5, Mongoose 9, `dotenv`, `bcrypt`, `jsonwebtoken`, `cookie-parser`, `cors`, `nodemailer`, `swagger-ui-express`, Oxlint, `node --test` |
+| **Backend** | Node.js, Express 5, Mongoose 9, `dotenv`, `bcrypt`, `jsonwebtoken`, `cookie-parser`, `cors`, `nodemailer`, `stripe`, `swagger-ui-express`, Oxlint, `node --test` |
 | **Database** | MongoDB (local MongoDB or MongoDB Atlas M0 free tier) |
+| **Billing** | Stripe Test Mode Hosted Checkout + signed Webhook adapter (with HMAC-signed Mock Billing Provider fallback behind the same interface) |
 | **API Docs** | Dynamic OpenAPI 3.0.3 + Swagger UI (`/api-docs`, `/api-docs.json`) |
 | **CI/CD** | GitHub Actions (`.github/workflows/ci.yml`) |
 
@@ -21,6 +22,7 @@ FlowPilot is a subscription SaaS application where users sign up, select a billi
 - **Node.js** v22+ (includes `npm` and `node --test`)
 - **MongoDB** (local MongoDB Community Server or a free MongoDB Atlas M0 cluster)
 - **SMTP credentials** (e.g. Gmail App Password, Mailtrap, or Brevo SMTP) for password reset emails
+- **Stripe Test Account** (optional — free, no credit card needed for Test Mode; if omitted, FlowPilot automatically uses the built-in HMAC-signed test billing provider)
 - **Git**
 
 ---
@@ -46,8 +48,19 @@ Copy-Item Backend/.env.example Backend/.env
    - Auth & Security: `JWT_ACCESS_SECRET`, `JWT_ACCESS_EXPIRES_IN`, `REFRESH_TOKEN_EXPIRES_DAYS`, `RESET_TOKEN_EXPIRES_MINUTES`, `BCRYPT_SALT_ROUNDS`, `COOKIE_SECURE`
    - Default Admin Bootstrap: `ADMIN_EMAIL`, `ADMIN_PASSWORD`, `ADMIN_NAME`
    - SMTP Email: `SMTP_HOST`, `SMTP_PORT`, `SMTP_SECURE`, `SMTP_USER`, `SMTP_PASS`, `SMTP_FROM`
+   - Billing (Stripe Test Mode or Mock): `BILLING_PROVIDER`, `STRIPE_SECRET_KEY`, `STRIPE_WEBHOOK_SECRET`, `STRIPE_PRO_PRICE_ID`, `STRIPE_BUSINESS_PRICE_ID`, `MOCK_BILLING_WEBHOOK_SECRET`
 
 3. Optionally copy `Frontend/.env.example` to `Frontend/.env` and set `VITE_API_URL` if your backend runs on a custom URL.
+
+### How to Get Stripe Test Mode Keys (Free, No Card Required)
+
+1. Sign up / log in at https://dashboard.stripe.com and ensure **Test mode** is toggled **ON** in the top-right.
+2. Go to **Developers → API keys** and copy the **Secret key** (`sk_test_...`) into `STRIPE_SECRET_KEY`.
+3. For webhooks:
+   - **Local testing with Stripe CLI**: run `stripe listen --events checkout.session.completed,customer.subscription.updated,customer.subscription.deleted,invoice.payment_succeeded,invoice.payment_failed --forward-to http://localhost:5000/api/billing/webhook` (or `--all-snapshot`) and copy the printed `whsec_...` signing secret into `STRIPE_WEBHOOK_SECRET`.
+   - **Deployed backend**: add a Webhook endpoint in Stripe Dashboard pointing to `https://<your-backend>/api/billing/webhook` for `checkout.session.completed`, `customer.subscription.updated`, `customer.subscription.deleted`, `invoice.payment_succeeded`, and `invoice.payment_failed`, then copy its signing secret into `STRIPE_WEBHOOK_SECRET`.
+4. `STRIPE_PRO_PRICE_ID` and `STRIPE_BUSINESS_PRICE_ID` are optional—if omitted, FlowPilot creates monthly test prices dynamically via `price_data`.
+5. If `STRIPE_SECRET_KEY` is left empty (with `BILLING_PROVIDER=auto` or `mock`), FlowPilot uses the built-in HMAC-signed Mock Billing Provider behind the exact same checkout/webhook state-sync pipeline.
 
 ---
 
@@ -103,7 +116,7 @@ Swagger is configured in `Backend/configs/swagger.js` using `swagger-ui-express`
 
 - Every request to `/api-docs.json` inspects Express 5's `app.router.stack` recursively (including nested `express.Router()` mounts).
 - Route paths, HTTP methods, `:param` path parameters (converted to `{param}`), tags inferred from URL segments, JSON request bodies for `POST`/`PUT`/`PATCH`, and standard response schemas (`ApiSuccessResponse`, `ApiErrorResponse`) are generated automatically with **no JSDoc/comment annotations needed**.
-- Protected routes (`/api/auth/me`, `/api/auth/logout-all`, `/api/admin/*`) automatically attach `bearerAuth` so you can click **Authorize** in Swagger UI and supply a Bearer JWT token.
+- Protected routes (`/api/auth/me`, `/api/auth/logout-all`, `/api/admin/*`, and protected `/api/billing/*` routes) automatically attach `bearerAuth` so you can click **Authorize** in Swagger UI and supply a Bearer JWT token.
 
 ---
 
@@ -134,6 +147,37 @@ All endpoints return a standardized JSON envelope from `Backend/configs/response
 | `POST` | `/api/auth/forgot-password` | Public | Generates a time-limited, single-use reset token and sends a reset link via SMTP (`nodemailer`) |
 | `POST` | `/api/auth/reset-password` | Public | Validates single-use token, blocks reusing current or recent passwords (`passwordHistory`), updates `bcrypt` hash, and revokes all active sessions |
 | `GET` | `/api/auth/me` | Bearer JWT + Active Session | Returns the authenticated user's profile |
+
+### Subscription Billing (`/api/billing`)
+
+#### Plan Limits (Server-Enforced via `Backend/configs/plans.js` & `Backend/services/plan_enforcement.service.js`)
+
+| Plan | Websites | Shortest Schedule | AI Suggestions | Job Queue Priority |
+| --- | --- | --- | --- | --- |
+| **Free** (`$0/mo`) | 1 active | Daily | No (audit report only) | `1` |
+| **Pro** (`$19/mo`) | 10 active | Hourly | Yes | `5` |
+| **Business** (`$49/mo`) | Unlimited | Every 15 min | Yes | `10` (priority) |
+
+#### Downgrade & Upgrade Behaviour
+
+- When a user downgrades (for example, a Business user with 40 active websites moves to Free):
+  1. The oldest `N` websites allowed by the new plan remain active (1 for Free, 10 for Pro).
+  2. All excess active websites are safely paused (`isActive: false`, `pausedReason: "plan_downgrade"`) without deleting audit history.
+  3. Any remaining active website whose `schedule` is faster than the new plan's `shortestSchedule` is automatically clamped down (e.g. `15m`/`hourly` → `daily` on Free).
+- If the user later upgrades, websites paused with `pausedReason: "plan_downgrade"` are reactivated up to the new plan's limit.
+
+#### Billing Endpoints
+
+| Method | Endpoint | Auth | Description |
+| --- | --- | --- | --- |
+| `GET` | `/api/billing/plans` | Public | Lists Free, Pro, and Business plan definitions and active gateway provider (`stripe` or `mock`) |
+| `GET` | `/api/billing/subscription` | Bearer JWT | Returns current subscription, server plan limits, website usage counts, and recent webhook sync events |
+| `POST` | `/api/billing/checkout` | Bearer JWT | Initializes test-mode checkout for `{ "plan": "pro" \| "business" }` (Stripe Hosted Checkout URL or mock checkout session) |
+| `POST` | `/api/billing/checkout/verify` | Bearer JWT | Verifies a completed Stripe Checkout `{ "sessionId": "..." }` and syncs subscription state idempotently |
+| `POST` | `/api/billing/mock/simulate` | Bearer JWT | Mock-mode helper that signs an HMAC payload and invokes the exact same webhook verification & state-sync pipeline (`payment_success`, `plan_changed`, `cancelled`, `payment_failed`) |
+| `POST` | `/api/billing/change-plan` | Bearer JWT | Changes plan (direct downgrade with automatic website pausing/schedule clamping, or starts checkout for upgrades) |
+| `POST` | `/api/billing/cancel` | Bearer JWT | Cancels paid subscription (`{ "immediate": false }` schedules end-of-period cancel; `{ "immediate": true }` downgrades to Free immediately) |
+| `POST` | `/api/billing/webhook` | Gateway Signature (`stripe-signature` or `x-mock-signature`) | Raw-body webhook receiver that verifies authenticity, deduplicates via `WebhookEvent` `(provider, eventId)`, and syncs `payment_success`, `plan_changed`, `cancelled`, and `payment_failed` |
 
 ### Admin (`/api/admin`)
 
@@ -208,12 +252,14 @@ flowpilot-saas/
 │   │   ├── env_config.js                # Centralized frozen env config (dotenv)
 │   │   ├── error_handler.js             # AppError, asyncHandler, 404 & global error middleware
 │   │   ├── mongodb_connection.js        # Mongoose MongoDB initialization
+│   │   ├── plans.js                     # Server-side Free, Pro, Business plan definitions
 │   │   ├── response.js                  # Standardized sendSuccess / sendError helpers
 │   │   ├── seed_admin.js                # Automatic & CLI admin account seeding
 │   │   └── swagger.js                   # Dynamic OpenAPI 3.0.3 & Swagger UI setup
 │   ├── controllers/
 │   │   ├── admin.controller.js
-│   │   └── auth.controller.js
+│   │   ├── auth.controller.js
+│   │   └── billing.controller.js
 │   ├── middlewares/
 │   │   └── auth.middleware.js           # authenticate (JWT + active session) & requireRole
 │   ├── models/
@@ -227,23 +273,30 @@ flowpilot-saas/
 │   │   └── website.model.js
 │   ├── repositories/
 │   │   ├── auth_token.repository.js
+│   │   ├── billing.repository.js
 │   │   └── user.repository.js
 │   ├── routers/
 │   │   ├── admin.router.js
-│   │   └── auth.router.js
+│   │   ├── auth.router.js
+│   │   └── billing.router.js
 │   ├── services/
 │   │   ├── admin.service.js
 │   │   ├── auth.service.js
+│   │   ├── billing.service.js
 │   │   ├── email.service.js             # Nodemailer SMTP password reset delivery
+│   │   ├── payment_gateway.service.js   # Stripe Test Mode & HMAC Mock gateway interface
+│   │   ├── plan_enforcement.service.js  # Plan limits, schedule & downgrade enforcement
 │   │   └── token.service.js
 │   ├── tests/
 │   │   ├── app.test.js                  # Config, error handler, Swagger & schema tests
-│   │   └── auth.test.js                 # Auth, rotation, RBAC & admin unit tests
+│   │   ├── auth.test.js                 # Auth, rotation, RBAC & admin unit tests
+│   │   └── billing.test.js              # Billing limits, downgrade & webhook unit tests
 │   ├── validations/
-│   │   └── auth.validation.js           # Request & strong password validation
+│   │   ├── auth.validation.js           # Request & strong password validation
+│   │   └── billing.validation.js        # Billing & checkout input validation
 │   ├── .env.example                     # Safe environment variable template
 │   ├── .gitignore
-│   ├── index.js                         # Express app, graceful shutdown & server startup
+│   ├── index.js                         # Express app, raw webhook mount & server startup
 │   └── package.json
 ├── Frontend/
 │   ├── public/
@@ -267,6 +320,9 @@ flowpilot-saas/
 │   │   │   │   │   └── useAuth.js
 │   │   │   │   └── utils/
 │   │   │   │       └── passwordValidation.js
+│   │   │   ├── billing/
+│   │   │   │   └── components/
+│   │   │   │       └── BillingPlansPage.jsx
 │   │   │   └── dashboard/
 │   │   │       └── components/
 │   │   │           ├── AppShell.jsx
@@ -274,7 +330,8 @@ flowpilot-saas/
 │   │   ├── services/
 │   │   │   ├── admin.service.js
 │   │   │   ├── apiClient.js             # Fetch wrapper with timeout & auto token refresh
-│   │   │   └── auth.service.js
+│   │   │   ├── auth.service.js
+│   │   │   └── billing.service.js
 │   │   ├── App.jsx
 │   │   ├── index.css                    # Tailwind CSS v4 entry
 │   │   └── main.jsx
@@ -285,3 +342,4 @@ flowpilot-saas/
 │   ├── package.json
 │   └── vite.config.js                   # Vite + React + Tailwind plugin config
 └── README.md
+```

@@ -60,7 +60,10 @@ export default function UserOverview() {
               </div>
             </div>
             <p className="mt-3 text-xs text-slate-600">
-              Plan limits and schedule cadences are enforced server-side.
+              Plan limits and schedule cadences are enforced server-side.{' '}
+              <Link to="/billing" className="font-semibold text-purple-700 hover:underline">
+                Manage plan
+              </Link>
             </p>
           </div>
 

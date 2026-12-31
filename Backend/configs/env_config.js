@@ -23,6 +23,14 @@ const envConfig = Object.freeze({
     pass: process.env.SMTP_PASS || '',
     from: process.env.SMTP_FROM || process.env.SMTP_USER || 'no-reply@flowpilot.com',
   }),
+  billing: Object.freeze({
+    provider: (process.env.BILLING_PROVIDER || 'auto').toLowerCase(),
+    stripeSecretKey: process.env.STRIPE_SECRET_KEY || '',
+    stripeWebhookSecret: process.env.STRIPE_WEBHOOK_SECRET || '',
+    stripeProPriceId: process.env.STRIPE_PRO_PRICE_ID || '',
+    stripeBusinessPriceId: process.env.STRIPE_BUSINESS_PRICE_ID || '',
+    mockWebhookSecret: process.env.MOCK_BILLING_WEBHOOK_SECRET || 'flowpilot_mock_webhook_secret',
+  }),
 });
 
 module.exports = envConfig;

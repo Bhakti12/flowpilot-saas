@@ -9,6 +9,7 @@ import ForgotPasswordForm from './features/auth/components/ForgotPasswordForm';
 import ResetPasswordForm from './features/auth/components/ResetPasswordForm';
 import ProtectedRoute from './features/auth/components/ProtectedRoute';
 import UserOverview from './features/dashboard/components/UserOverview';
+import BillingPlansPage from './features/billing/components/BillingPlansPage';
 import AdminUsersPanel from './features/admin/components/AdminUsersPanel';
 
 function PublicOnlyRoute({ children }) {
@@ -59,6 +60,14 @@ function App() {
               element={
                 <ProtectedRoute allowedRoles={['user', 'admin']}>
                   <UserOverview />
+                </ProtectedRoute>
+              }
+            />
+            <Route
+              path="/billing"
+              element={
+                <ProtectedRoute allowedRoles={['user', 'admin']}>
+                  <BillingPlansPage />
                 </ProtectedRoute>
               }
             />
