@@ -78,8 +78,10 @@ export default function UserOverview() {
               </div>
             </div>
             <p className="mt-3 text-xs text-slate-600">
-              Your authenticated workspace is ready for billing, live website audits, and AI
-              suggestions.
+              Add real websites for scheduled crawls and review audit reports.{' '}
+              <Link to="/websites" className="font-semibold text-pink-700 hover:underline">
+                Open websites
+              </Link>
             </p>
           </div>
         </section>

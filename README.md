@@ -9,9 +9,11 @@ FlowPilot is a subscription SaaS application where users sign up, select a billi
 | Layer | Technology |
 | --- | --- |
 | **Frontend** | React 19, React Router, Context API, Vite, Tailwind CSS v4 (`@tailwindcss/vite`), Lucide React, Oxlint |
-| **Backend** | Node.js, Express 5, Mongoose 9, `dotenv`, `bcrypt`, `jsonwebtoken`, `cookie-parser`, `cors`, `nodemailer`, `stripe`, `swagger-ui-express`, Oxlint, `node --test` |
+| **Backend** | Node.js, Express 5, Mongoose 9, `dotenv`, `bcrypt`, `jsonwebtoken`, `cookie-parser`, `cors`, `nodemailer`, `stripe`, `cheerio`, `node-cron`, `swagger-ui-express`, Oxlint, `node --test` |
 | **Database** | MongoDB (local MongoDB or MongoDB Atlas M0 free tier) |
 | **Billing** | Stripe Test Mode Hosted Checkout + signed Webhook adapter (with HMAC-signed Mock Billing Provider fallback behind the same interface) |
+| **Background Jobs** | `node-cron` + MongoDB atomic job locks (`AuditRun` idempotency keys, priority queue, exponential backoff retries) |
+| **Website Crawler** | Native `fetch` + `cheerio` + DNS/SSRF validation + optional Google PageSpeed Insights v5 API |
 | **API Docs** | Dynamic OpenAPI 3.0.3 + Swagger UI (`/api-docs`, `/api-docs.json`) |
 | **CI/CD** | GitHub Actions (`.github/workflows/ci.yml`) |
 
@@ -23,6 +25,7 @@ FlowPilot is a subscription SaaS application where users sign up, select a billi
 - **MongoDB** (local MongoDB Community Server or a free MongoDB Atlas M0 cluster)
 - **SMTP credentials** (e.g. Gmail App Password, Mailtrap, or Brevo SMTP) for password reset emails
 - **Stripe Test Account** (optional — free, no credit card needed for Test Mode; if omitted, FlowPilot automatically uses the built-in HMAC-signed test billing provider)
+- **Google PageSpeed Insights API Key** (optional — free API key for live Core Web Vitals; if omitted, FlowPilot uses estimated/mock Core Web Vitals)
 - **Git**
 
 ---
@@ -49,6 +52,7 @@ Copy-Item Backend/.env.example Backend/.env
    - Default Admin Bootstrap: `ADMIN_EMAIL`, `ADMIN_PASSWORD`, `ADMIN_NAME`
    - SMTP Email: `SMTP_HOST`, `SMTP_PORT`, `SMTP_SECURE`, `SMTP_USER`, `SMTP_PASS`, `SMTP_FROM`
    - Billing (Stripe Test Mode or Mock): `BILLING_PROVIDER`, `STRIPE_SECRET_KEY`, `STRIPE_WEBHOOK_SECRET`, `STRIPE_PRO_PRICE_ID`, `STRIPE_BUSINESS_PRICE_ID`, `MOCK_BILLING_WEBHOOK_SECRET`
+   - Website Audit & Background Worker: `PAGESPEED_API_KEY`, `CRAWLER_USER_AGENT`, `CRAWL_TIMEOUT_MS`, `AUDIT_WORKER_ENABLED`
 
 3. Optionally copy `Frontend/.env.example` to `Frontend/.env` and set `VITE_API_URL` if your backend runs on a custom URL.
 
@@ -61,6 +65,13 @@ Copy-Item Backend/.env.example Backend/.env
    - **Deployed backend**: add a Webhook endpoint in Stripe Dashboard pointing to `https://<your-backend>/api/billing/webhook` for `checkout.session.completed`, `customer.subscription.updated`, `customer.subscription.deleted`, `invoice.payment_succeeded`, and `invoice.payment_failed`, then copy its signing secret into `STRIPE_WEBHOOK_SECRET`.
 4. `STRIPE_PRO_PRICE_ID` and `STRIPE_BUSINESS_PRICE_ID` are optional—if omitted, FlowPilot creates monthly test prices dynamically via `price_data`.
 5. If `STRIPE_SECRET_KEY` is left empty (with `BILLING_PROVIDER=auto` or `mock`), FlowPilot uses the built-in HMAC-signed Mock Billing Provider behind the exact same checkout/webhook state-sync pipeline.
+
+### How to Get Google PageSpeed Insights API Key (Optional, Free)
+
+1. Open Google Cloud Console (`https://console.cloud.google.com`) and create/select a project.
+2. Enable **PageSpeed Insights API** (`pagespeedonline.googleapis.com`).
+3. Go to **APIs & Services → Credentials → Create credentials → API key** and paste it into `PAGESPEED_API_KEY=` in `Backend/.env`.
+4. If left blank, FlowPilot automatically falls back to estimated/mock Core Web Vitals (`source: "mock"`).
 
 ---
 
@@ -75,7 +86,7 @@ npm start
 ```
 
 - Runs `nodemon index.js` (defined in `Backend/package.json`).
-- Automatically connects to MongoDB and ensures a default admin account exists (`Backend/configs/seed_admin.js`) if none is present. You can also run `npm run seed:admin` manually.
+- Automatically connects to MongoDB, ensures a default admin account exists (`Backend/configs/seed_admin.js`) if none is present, and starts the `node-cron` background audit scheduler/worker (`AUDIT_WORKER_ENABLED=true`).
 
 Run Backend lint and tests:
 
@@ -116,7 +127,7 @@ Swagger is configured in `Backend/configs/swagger.js` using `swagger-ui-express`
 
 - Every request to `/api-docs.json` inspects Express 5's `app.router.stack` recursively (including nested `express.Router()` mounts).
 - Route paths, HTTP methods, `:param` path parameters (converted to `{param}`), tags inferred from URL segments, JSON request bodies for `POST`/`PUT`/`PATCH`, and standard response schemas (`ApiSuccessResponse`, `ApiErrorResponse`) are generated automatically with **no JSDoc/comment annotations needed**.
-- Protected routes (`/api/auth/me`, `/api/auth/logout-all`, `/api/admin/*`, and protected `/api/billing/*` routes) automatically attach `bearerAuth` so you can click **Authorize** in Swagger UI and supply a Bearer JWT token.
+- Protected routes (`/api/auth/me`, `/api/auth/logout-all`, `/api/admin/*`, `/api/websites/*`, and protected `/api/billing/*` routes) automatically attach `bearerAuth` so you can click **Authorize** in Swagger UI and supply a Bearer JWT token.
 
 ---
 
@@ -178,6 +189,30 @@ All endpoints return a standardized JSON envelope from `Backend/configs/response
 | `POST` | `/api/billing/change-plan` | Bearer JWT | Changes plan (direct downgrade with automatic website pausing/schedule clamping, or starts checkout for upgrades) |
 | `POST` | `/api/billing/cancel` | Bearer JWT | Cancels paid subscription (`{ "immediate": false }` schedules end-of-period cancel; `{ "immediate": true }` downgrades to Free immediately) |
 | `POST` | `/api/billing/webhook` | Gateway Signature (`stripe-signature` or `x-mock-signature`) | Raw-body webhook receiver that verifies authenticity, deduplicates via `WebhookEvent` `(provider, eventId)`, and syncs `payment_success`, `plan_changed`, `cancelled`, and `payment_failed` |
+
+### Websites & Background Audits (`/api/websites`)
+
+All endpoints require Bearer JWT with an active session. Plan limits (active website count and schedule cadence) are enforced on the server.
+
+| Method | Endpoint | Auth | Description |
+| --- | --- | --- | --- |
+| `GET` | `/api/websites` | Bearer JWT | Lists authenticated user's websites (`isActive`, `pausedReason`, `schedule`, `lastScore`, `lastRunStatus`) and current plan limits |
+| `POST` | `/api/websites` | Bearer JWT | Validates URL format, resolves DNS, blocks private/local IPs (SSRF guard), runs a live HTTP reachability test, enforces plan limits, saves website, and queues initial background audit (`201`) |
+| `GET` | `/api/websites/:websiteId` | Bearer JWT | Returns website details, run history summary, and latest completed structured audit report |
+| `PATCH` | `/api/websites/:websiteId` | Bearer JWT | Updates `name`, `schedule` (server-enforced), or `isActive` toggle (re-enabling enforces active website plan limit) |
+| `DELETE` | `/api/websites/:websiteId` | Bearer JWT | Deletes the website and its `AuditRun` history |
+| `POST` | `/api/websites/:websiteId/audit` | Bearer JWT | Queues a background audit run (`202 Accepted`) and wakes the worker asynchronously (never crawls inside the request handler) |
+| `GET` | `/api/websites/:websiteId/runs` | Bearer JWT | Returns paginated `AuditRun` history for the website (`page`, `limit`) |
+| `GET` | `/api/websites/:websiteId/runs/:runId` | Bearer JWT | Returns full `AuditRun` detail including `report` (`overallScore`, `categoryScores`, `siteChecks`, `pagesCrawled`, `coreWebVitals`, `issues`) and `aiSuggestions` status |
+
+#### Website Audit & Background Job Behaviour
+
+- **Crawl Scope**: Crawls the homepage plus up to **5 internal pages** with request timeouts (`CRAWL_TIMEOUT_MS`), a clear `User-Agent` (`FlowPilotAuditBot/1.0`), and `robots.txt` `Disallow` compliance.
+- **Checks & Scoring**: Verifies HTTPS, HTTP status code, response time, HTML size, `<title>`, meta description, `<h1>`/`<h2>` headings, image `alt` text, internal link samples, `robots.txt`, `sitemap.xml`, `schema.org` structured data, and optional PageSpeed Insights Core Web Vitals; computes `performance`, `seo`, `accessibility`, `bestPractices`, and an `overallScore` (`0–100`).
+- **Idempotency, Priority & Retries**:
+  - `node-cron` ticks every 30s (`Backend/services/audit_job.service.js`), creating `AuditRun` records with unique `idempotencyKey` buckets (`${websiteId}:sched:${bucket}`) so crash restarts never duplicate runs.
+  - The worker claims queued runs atomically via `findOneAndUpdate` sorted by `{ priority: -1, createdAt: 1 }` (Business = `10`, Pro = `5`, Free = `1`) with a 2-minute `lockUntil` lease for crash recovery.
+  - Transient failures (timeouts, `429`, `5xx`, network errors) retry with exponential backoff (`30s * 2^(attempt - 1)`, max 3 attempts); permanent blocks/errors mark the run `failed` with `failureReason` without crashing the worker.
 
 ### Admin (`/api/admin`)
 
@@ -259,7 +294,8 @@ flowpilot-saas/
 │   ├── controllers/
 │   │   ├── admin.controller.js
 │   │   ├── auth.controller.js
-│   │   └── billing.controller.js
+│   │   ├── billing.controller.js
+│   │   └── website.controller.js
 │   ├── middlewares/
 │   │   └── auth.middleware.js           # authenticate (JWT + active session) & requireRole
 │   ├── models/
@@ -274,29 +310,37 @@ flowpilot-saas/
 │   ├── repositories/
 │   │   ├── auth_token.repository.js
 │   │   ├── billing.repository.js
-│   │   └── user.repository.js
+│   │   ├── user.repository.js
+│   │   └── website.repository.js
 │   ├── routers/
 │   │   ├── admin.router.js
 │   │   ├── auth.router.js
-│   │   └── billing.router.js
+│   │   ├── billing.router.js
+│   │   └── website.router.js
 │   ├── services/
 │   │   ├── admin.service.js
+│   │   ├── audit_job.service.js         # node-cron scheduler, priority queue, retry & lock worker
 │   │   ├── auth.service.js
 │   │   ├── billing.service.js
 │   │   ├── email.service.js             # Nodemailer SMTP password reset delivery
 │   │   ├── payment_gateway.service.js   # Stripe Test Mode & HMAC Mock gateway interface
 │   │   ├── plan_enforcement.service.js  # Plan limits, schedule & downgrade enforcement
-│   │   └── token.service.js
+│   │   ├── token.service.js
+│   │   ├── url_verifier.service.js      # URL format, DNS, SSRF & live HTTP reachability checks
+│   │   ├── website.service.js
+│   │   └── website_crawler.service.js   # robots.txt, cheerio crawl, scoring & PageSpeed CWV
 │   ├── tests/
 │   │   ├── app.test.js                  # Config, error handler, Swagger & schema tests
 │   │   ├── auth.test.js                 # Auth, rotation, RBAC & admin unit tests
-│   │   └── billing.test.js              # Billing limits, downgrade & webhook unit tests
+│   │   ├── billing.test.js              # Billing limits, downgrade & webhook unit tests
+│   │   └── websites.test.js             # URL verification, crawl, scoring & worker tests
 │   ├── validations/
 │   │   ├── auth.validation.js           # Request & strong password validation
-│   │   └── billing.validation.js        # Billing & checkout input validation
+│   │   ├── billing.validation.js        # Billing & checkout input validation
+│   │   └── website.validation.js        # Website & audit run input validation
 │   ├── .env.example                     # Safe environment variable template
 │   ├── .gitignore
-│   ├── index.js                         # Express app, raw webhook mount & server startup
+│   ├── index.js                         # Express app, raw webhook, scheduler & server startup
 │   └── package.json
 ├── Frontend/
 │   ├── public/
@@ -323,15 +367,20 @@ flowpilot-saas/
 │   │   │   ├── billing/
 │   │   │   │   └── components/
 │   │   │   │       └── BillingPlansPage.jsx
-│   │   │   └── dashboard/
+│   │   │   ├── dashboard/
+│   │   │   │   └── components/
+│   │   │   │       ├── AppShell.jsx
+│   │   │   │       └── UserOverview.jsx
+│   │   │   └── websites/
 │   │   │       └── components/
-│   │   │           ├── AppShell.jsx
-│   │   │           └── UserOverview.jsx
+│   │   │           ├── WebsiteDetailPage.jsx
+│   │   │           └── WebsitesListPage.jsx
 │   │   ├── services/
 │   │   │   ├── admin.service.js
 │   │   │   ├── apiClient.js             # Fetch wrapper with timeout & auto token refresh
 │   │   │   ├── auth.service.js
-│   │   │   └── billing.service.js
+│   │   │   ├── billing.service.js
+│   │   │   └── websites.service.js
 │   │   ├── App.jsx
 │   │   ├── index.css                    # Tailwind CSS v4 entry
 │   │   └── main.jsx

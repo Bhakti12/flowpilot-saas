@@ -31,6 +31,13 @@ const envConfig = Object.freeze({
     stripeBusinessPriceId: process.env.STRIPE_BUSINESS_PRICE_ID || '',
     mockWebhookSecret: process.env.MOCK_BILLING_WEBHOOK_SECRET || 'flowpilot_mock_webhook_secret',
   }),
+  audit: Object.freeze({
+    pageSpeedApiKey: process.env.PAGESPEED_API_KEY || '',
+    userAgent: process.env.CRAWLER_USER_AGENT || 'FlowPilotAuditBot/1.0 (+https://flowpilot.app)',
+    timeoutMs: Number(process.env.CRAWL_TIMEOUT_MS) || 10000,
+    maxInternalPages: 5,
+    workerEnabled: process.env.AUDIT_WORKER_ENABLED !== 'false',
+  }),
 });
 
 module.exports = envConfig;

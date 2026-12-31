@@ -1,6 +1,6 @@
 import { useState } from 'react';
 import { Link, NavLink, useNavigate } from 'react-router-dom';
-import { CreditCard, LayoutDashboard, LogOut, Menu, Shield, Sparkles, Users, X } from 'lucide-react';
+import { CreditCard, Globe, LayoutDashboard, LogOut, Menu, Shield, Sparkles, Users, X } from 'lucide-react';
 import { useAuth } from '../../auth/context/useAuth';
 
 export default function AppShell({ children }) {
@@ -47,6 +47,10 @@ export default function AppShell({ children }) {
               <NavLink to="/dashboard" className={navLinkClass}>
                 <LayoutDashboard className="h-4 w-4" />
                 <span>Overview</span>
+              </NavLink>
+              <NavLink to="/websites" className={navLinkClass}>
+                <Globe className="h-4 w-4" />
+                <span>Websites</span>
               </NavLink>
               <NavLink to="/billing" className={navLinkClass}>
                 <CreditCard className="h-4 w-4" />
@@ -116,6 +120,14 @@ export default function AppShell({ children }) {
               >
                 <LayoutDashboard className="h-4 w-4" />
                 <span>Overview</span>
+              </NavLink>
+              <NavLink
+                to="/websites"
+                onClick={() => setMobileMenuOpen(false)}
+                className={navLinkClass}
+              >
+                <Globe className="h-4 w-4" />
+                <span>Websites</span>
               </NavLink>
               <NavLink
                 to="/billing"

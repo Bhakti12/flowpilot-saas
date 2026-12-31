@@ -125,6 +125,7 @@ function buildOpenApiSpec(app) {
 
     if (
       openApiPath.startsWith('/api/admin') ||
+      openApiPath.startsWith('/api/websites') ||
       (openApiPath.startsWith('/api/billing') &&
         !['/api/billing/plans', '/api/billing/webhook'].includes(openApiPath)) ||
       ['/api/auth/me', '/api/auth/logout-all'].includes(openApiPath)

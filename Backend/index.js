@@ -11,7 +11,9 @@ const { setupSwagger } = require('./configs/swagger');
 const authRouter = require('./routers/auth.router');
 const adminRouter = require('./routers/admin.router');
 const billingRouter = require('./routers/billing.router');
+const websiteRouter = require('./routers/website.router');
 const billingController = require('./controllers/billing.controller');
+const auditJobService = require('./services/audit_job.service');
 
 const app = express();
 
@@ -53,6 +55,7 @@ app.get('/health', (_req, res) => {
 app.use('/api/auth', authRouter);
 app.use('/api/admin', adminRouter);
 app.use('/api/billing', billingRouter);
+app.use('/api/websites', websiteRouter);
 
 app.use(notFoundHandler);
 app.use(errorHandler);
@@ -62,6 +65,7 @@ let httpServer = null;
 async function shutdown(signal) {
   console.log(`Received ${signal}. Shutting down gracefully...`);
   try {
+    auditJobService.stopBackgroundScheduler();
     if (httpServer) {
       await new Promise((resolve) => httpServer.close(resolve));
     }
@@ -91,6 +95,7 @@ async function startServer() {
   try {
     await connectMongoDB();
     await ensureDefaultAdmin();
+    auditJobService.startBackgroundScheduler();
     httpServer = app.listen(envConfig.port, () => {
       console.log(`Server running on port ${envConfig.port} (${envConfig.nodeEnv})`);
     });

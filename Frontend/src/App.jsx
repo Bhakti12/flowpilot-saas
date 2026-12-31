@@ -10,6 +10,8 @@ import ResetPasswordForm from './features/auth/components/ResetPasswordForm';
 import ProtectedRoute from './features/auth/components/ProtectedRoute';
 import UserOverview from './features/dashboard/components/UserOverview';
 import BillingPlansPage from './features/billing/components/BillingPlansPage';
+import WebsitesListPage from './features/websites/components/WebsitesListPage';
+import WebsiteDetailPage from './features/websites/components/WebsiteDetailPage';
 import AdminUsersPanel from './features/admin/components/AdminUsersPanel';
 
 function PublicOnlyRoute({ children }) {
@@ -68,6 +70,22 @@ function App() {
               element={
                 <ProtectedRoute allowedRoles={['user', 'admin']}>
                   <BillingPlansPage />
+                </ProtectedRoute>
+              }
+            />
+            <Route
+              path="/websites"
+              element={
+                <ProtectedRoute allowedRoles={['user', 'admin']}>
+                  <WebsitesListPage />
+                </ProtectedRoute>
+              }
+            />
+            <Route
+              path="/websites/:websiteId"
+              element={
+                <ProtectedRoute allowedRoles={['user', 'admin']}>
+                  <WebsiteDetailPage />
                 </ProtectedRoute>
               }
             />
