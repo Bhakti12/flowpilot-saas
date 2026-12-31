@@ -20,19 +20,22 @@ const app = express();
 const allowedOrigins = new Set(
   [envConfig.clientUrl, ...(envConfig.isProduction ? [] : ['http://localhost:5173', 'http://127.0.0.1:5173'])]
     .flatMap((value) => String(value || '').split(','))
-    .map((origin) => origin.trim())
+    .map((origin) => origin.trim().replace(/\/+$/, ''))
     .filter(Boolean)
 );
 
 app.use(
   cors({
     origin(origin, callback) {
-      if (!origin || allowedOrigins.has(origin)) {
+      const normalizedOrigin = origin ? origin.replace(/\/+$/, '') : '';
+      if (!normalizedOrigin || allowedOrigins.has(normalizedOrigin)) {
         return callback(null, true);
       }
-      return callback(new Error('Not allowed by CORS'));
+      return callback(null, false);
     },
     credentials: true,
+    methods: ['GET', 'POST', 'PUT', 'PATCH', 'DELETE', 'OPTIONS'],
+    allowedHeaders: ['Content-Type', 'Authorization'],
   })
 );
 app.post('/api/billing/webhook', express.raw({ type: 'application/json' }), billingController.handleWebhook);
