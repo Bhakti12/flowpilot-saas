@@ -3,7 +3,8 @@
   "version": "1.0.0",
   "main": "index.js",
   "scripts": {
-    "test": "echo \"Error: no test specified\" && exit 1",
+    "lint": "oxlint",
+    "test": "node --test",
     "start": "nodemon index.js"
   },
   "author": "",
@@ -16,5 +17,8 @@
     "mongoose": "^9.14.2",
     "nodemon": "^3.1.15",
     "swagger-ui-express": "^5.0.1"
+  },
+  "devDependencies": {
+    "oxlint": "^1.100.0"
   }
 }
