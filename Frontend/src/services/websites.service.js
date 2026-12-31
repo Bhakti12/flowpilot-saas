@@ -61,3 +61,9 @@ export function getAuditRun(websiteId, runId, requestOptions = {}) {
     signal: requestOptions.signal,
   });
 }
+
+export function generateAiSuggestions(websiteId, runId) {
+  return apiRequest(`/api/websites/${websiteId}/runs/${runId}/ai-suggestions`, {
+    method: 'POST',
+  });
+}

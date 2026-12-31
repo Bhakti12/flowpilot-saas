@@ -20,5 +20,10 @@ websiteRouter.delete('/:websiteId', validateWebsiteIdParam, websiteController.de
 websiteRouter.post('/:websiteId/audit', validateWebsiteIdParam, websiteController.triggerAudit);
 websiteRouter.get('/:websiteId/runs', validateWebsiteIdParam, websiteController.listRuns);
 websiteRouter.get('/:websiteId/runs/:runId', validateRunIdParam, websiteController.getRunDetail);
+websiteRouter.post(
+  '/:websiteId/runs/:runId/ai-suggestions',
+  validateRunIdParam,
+  websiteController.generateAiSuggestions
+);
 
 module.exports = websiteRouter;

@@ -3,6 +3,7 @@ const envConfig = require('../configs/env_config');
 const websiteRepository = require('../repositories/website.repository');
 const planEnforcementService = require('./plan_enforcement.service');
 const websiteCrawler = require('./website_crawler.service');
+const aiSuggestionsService = require('./ai_suggestions.service');
 
 const SCHEDULE_MS = Object.freeze({
   '15m': 15 * 60 * 1000,
@@ -141,11 +142,18 @@ async function executeAuditRun(run) {
     try {
       const report = await websiteCrawler.runWebsiteAudit(website.url);
       const effectivePlan = await planEnforcementService.getEffectivePlan(run.userId);
-      const aiSuggestionsStatus = effectivePlan.aiSuggestions ? 'pending' : 'skipped';
 
-      const completed = await websiteRepository.markAuditRunCompleted(run._id, {
+      const initialAiState = {
+        status: effectivePlan.aiSuggestions ? 'pending' : 'skipped',
+        model: '',
+        summary: '',
+        recommendations: { seo: [], speed: [], accessibility: [], content: [] },
+        generatedAt: null,
+      };
+
+      let completed = await websiteRepository.markAuditRunCompleted(run._id, {
         report,
-        aiSuggestionsStatus,
+        aiSuggestions: initialAiState,
       });
 
       await websiteRepository.updateWebsiteById(website._id, {
@@ -153,6 +161,14 @@ async function executeAuditRun(run) {
         lastScore: report.overallScore,
         lastRunStatus: 'completed',
       });
+
+      if (effectivePlan.aiSuggestions) {
+        const aiSuggestions = await aiSuggestionsService.generateSuggestionsFromReport({
+          websiteUrl: website.url,
+          report,
+        });
+        completed = await websiteRepository.updateAuditRunAiSuggestions(run._id, aiSuggestions);
+      }
 
       return completed;
     } catch (crawlError) {

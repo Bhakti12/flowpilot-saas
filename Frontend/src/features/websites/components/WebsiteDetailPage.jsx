@@ -36,6 +36,7 @@ export default function WebsiteDetailPage() {
   const [isLoading, setIsLoading] = useState(true);
   const [isLoadingRun, setIsLoadingRun] = useState(false);
   const [isTriggering, setIsTriggering] = useState(false);
+  const [isGeneratingAi, setIsGeneratingAi] = useState(false);
   const [error, setError] = useState('');
   const [actionError, setActionError] = useState('');
   const [notice, setNotice] = useState('');
@@ -79,7 +80,9 @@ export default function WebsiteDetailPage() {
     };
   }, [websiteId, refreshTick]);
 
-  const hasActiveJob = runs.some((r) => r.status === 'queued' || r.status === 'running');
+  const hasActiveJob =
+    runs.some((r) => r.status === 'queued' || r.status === 'running') ||
+    selectedRun?.aiSuggestions?.status === 'pending';
 
   useEffect(() => {
     if (!hasActiveJob) {
@@ -89,7 +92,7 @@ export default function WebsiteDetailPage() {
       setRefreshTick((t) => t + 1);
     }, 4000);
     return () => clearTimeout(timer);
-  }, [hasActiveJob, runs]);
+  }, [hasActiveJob, runs, selectedRun]);
 
   async function handleSelectRun(runSummary) {
     setActionError('');
@@ -101,6 +104,26 @@ export default function WebsiteDetailPage() {
       setActionError(err.message || 'Failed to load audit report.');
     } finally {
       setIsLoadingRun(false);
+    }
+  }
+
+  async function handleGenerateAi() {
+    if (!selectedRun) {
+      return;
+    }
+    setActionError('');
+    setNotice('');
+    setIsGeneratingAi(true);
+    try {
+      const res = await websitesService.generateAiSuggestions(websiteId, selectedRun._id);
+      if (res.data?.run) {
+        setSelectedRun(res.data.run);
+      }
+      setNotice('AI optimization suggestions updated.');
+    } catch (err) {
+      setActionError(err.message || 'Failed to generate AI suggestions.');
+    } finally {
+      setIsGeneratingAi(false);
     }
   }
 
@@ -520,22 +543,114 @@ export default function WebsiteDetailPage() {
                       </div>
                     </div>
 
-                    <div className="rounded-2xl border border-pink-100/80 bg-white/80 p-5 shadow-sm backdrop-blur-xl">
-                      <div className="flex items-center justify-between gap-2">
-                        <h3 className="flex items-center gap-2 text-sm font-bold text-slate-900">
-                          <Sparkles className="h-4 w-4 text-purple-600" />
-                          <span>AI Suggestions</span>
-                        </h3>
-                        <span className="rounded-full bg-purple-500/10 px-2.5 py-0.5 text-[11px] font-semibold text-purple-700 capitalize">
-                          {selectedRun.aiSuggestions?.status || 'pending'}
-                        </span>
+                    <div className="rounded-2xl border border-pink-100/80 bg-gradient-to-br from-white/95 via-purple-50/30 to-pink-50/30 p-6 shadow-sm backdrop-blur-xl">
+                      <div className="flex flex-wrap items-center justify-between gap-2">
+                        <div>
+                          <h3 className="flex items-center gap-2 text-sm font-bold text-slate-900">
+                            <Sparkles className="h-4 w-4 text-purple-600" />
+                            <span>AI Suggestions</span>
+                          </h3>
+                          {selectedRun.aiSuggestions?.model ? (
+                            <p className="mt-0.5 text-[11px] text-slate-500">
+                              Model: {selectedRun.aiSuggestions.model}
+                            </p>
+                          ) : null}
+                        </div>
+
+                        <div className="flex items-center gap-2">
+                          <span className="rounded-full bg-purple-500/10 px-2.5 py-0.5 text-[11px] font-semibold text-purple-700 capitalize">
+                            {selectedRun.aiSuggestions?.status || 'pending'}
+                          </span>
+                          {selectedRun.aiSuggestions?.status !== 'skipped' ? (
+                            <button
+                              type="button"
+                              disabled={isGeneratingAi}
+                              onClick={handleGenerateAi}
+                              className="inline-flex items-center gap-1.5 rounded-xl border border-purple-200 bg-purple-500/10 px-3 py-1.5 text-xs font-semibold text-purple-700 hover:bg-purple-500/20 disabled:opacity-50"
+                            >
+                              {isGeneratingAi ? (
+                                <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                              ) : (
+                                <Sparkles className="h-3.5 w-3.5" />
+                              )}
+                              <span>
+                                {isGeneratingAi ? 'Analyzing...' : 'Regenerate AI'}
+                              </span>
+                            </button>
+                          ) : null}
+                        </div>
                       </div>
-                      <p className="mt-2 text-xs text-slate-600">
-                        {selectedRun.aiSuggestions?.status === 'skipped'
-                          ? 'AI suggestions are skipped on the Free plan. Upgrade to Pro or Business to unlock AI recommendations.'
-                          : selectedRun.aiSuggestions?.summary ||
-                            'Audit report saved and queued for AI optimization suggestions (Section 3.5).'}
-                      </p>
+
+                      {selectedRun.aiSuggestions?.status === 'skipped' ? (
+                        <div className="mt-3 flex flex-col justify-between gap-3 rounded-xl border border-blue-100 bg-white/80 p-4 text-xs sm:flex-row sm:items-center">
+                          <p className="text-slate-600">
+                            AI suggestions are only included on Pro and Business plans.
+                          </p>
+                          <Link
+                            to="/billing"
+                            className="inline-flex shrink-0 items-center justify-center rounded-xl bg-gradient-to-r from-blue-600 to-purple-600 px-3.5 py-2 text-xs font-semibold text-white"
+                          >
+                            Upgrade Plan
+                          </Link>
+                        </div>
+                      ) : selectedRun.aiSuggestions?.status === 'pending' ? (
+                        <div className="mt-3 flex items-center gap-2 text-xs text-purple-700">
+                          <Loader2 className="h-4 w-4 animate-spin" />
+                          <span>AI is analyzing your saved audit report...</span>
+                        </div>
+                      ) : (
+                        <div className="mt-4 space-y-4">
+                          {selectedRun.aiSuggestions?.summary ? (
+                            <p className="rounded-xl border border-blue-100/80 bg-white/85 px-4 py-3 text-xs leading-relaxed text-slate-700">
+                              {selectedRun.aiSuggestions.summary}
+                            </p>
+                          ) : null}
+
+                          <div className="grid gap-3 sm:grid-cols-2">
+                            {[
+                              { key: 'seo', title: 'SEO', accent: 'border-blue-100 bg-blue-50/40' },
+                              { key: 'speed', title: 'Speed', accent: 'border-purple-100 bg-purple-50/40' },
+                              {
+                                key: 'accessibility',
+                                title: 'Accessibility',
+                                accent: 'border-pink-100 bg-pink-50/40',
+                              },
+                              {
+                                key: 'content',
+                                title: 'Content',
+                                accent: 'border-indigo-100 bg-indigo-50/40',
+                              },
+                            ].map((section) => {
+                              const items =
+                                selectedRun.aiSuggestions?.recommendations?.[section.key] || [];
+                              return (
+                                <div
+                                  key={section.key}
+                                  className={`rounded-xl border p-4 ${section.accent}`}
+                                >
+                                  <h4 className="text-xs font-bold tracking-wide text-slate-800 uppercase">
+                                    {section.title}
+                                  </h4>
+                                  {items.length === 0 ? (
+                                    <p className="mt-2 text-xs text-slate-500">
+                                      No suggestions for this category.
+                                    </p>
+                                  ) : (
+                                    <ul className="mt-2 space-y-1.5 text-xs text-slate-700">
+                                      {items.map((tip, idx) => (
+                                        <li key={idx} className="flex items-start gap-1.5">
+                                          <CheckCircle2 className="mt-0.5 h-3.5 w-3.5 shrink-0 text-blue-600" />
+                                          <span>{tip}</span>
+                                        </li>
+                                      ))}
+                                    </ul>
+                                  )}
+                                </div>
+                              );
+                            })}
+                          </div>
+                        </div>
+                      )}
                     </div>
                   </>
                 )}

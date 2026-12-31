@@ -3,6 +3,7 @@ const websiteRepository = require('../repositories/website.repository');
 const planEnforcementService = require('./plan_enforcement.service');
 const urlVerifierService = require('./url_verifier.service');
 const auditJobService = require('./audit_job.service');
+const aiSuggestionsService = require('./ai_suggestions.service');
 
 function sanitizeWebsite(site) {
   try {
@@ -304,6 +305,39 @@ async function getWebsiteRunDetail({ user, websiteId, runId }) {
   }
 }
 
+async function regenerateRunAiSuggestions({ user, websiteId, runId }) {
+  try {
+    const website = await websiteRepository.findWebsiteByIdAndUserId(websiteId, user.id);
+    if (!website) {
+      throw new AppError('Website not found', 404);
+    }
+
+    const effectivePlan = await planEnforcementService.getEffectivePlan(user.id, user.currentPlan);
+    planEnforcementService.assertCanUseAiSuggestions(effectivePlan.key);
+
+    const run = await websiteRepository.findAuditRunById(runId, website._id, user.id);
+    if (!run) {
+      throw new AppError('Audit run not found', 404);
+    }
+
+    if (!run.report) {
+      throw new AppError('Audit report is not available yet for this run', 400);
+    }
+
+    const aiSuggestions = await aiSuggestionsService.generateSuggestionsFromReport({
+      websiteUrl: website.url,
+      report: run.report,
+    });
+
+    return await websiteRepository.updateAuditRunAiSuggestions(run._id, aiSuggestions);
+  } catch (error) {
+    if (!(error instanceof AppError)) {
+      console.error('websiteService.regenerateRunAiSuggestions failed:', error.message);
+    }
+    throw error;
+  }
+}
+
 module.exports = {
   sanitizeWebsite,
   listUserWebsites,
@@ -314,4 +348,5 @@ module.exports = {
   triggerManualAudit,
   listWebsiteRuns,
   getWebsiteRunDetail,
+  regenerateRunAiSuggestions,
 };

@@ -14,6 +14,7 @@ FlowPilot is a subscription SaaS application where users sign up, select a billi
 | **Billing** | Stripe Test Mode Hosted Checkout + signed Webhook adapter (with HMAC-signed Mock Billing Provider fallback behind the same interface) |
 | **Background Jobs** | `node-cron` + MongoDB atomic job locks (`AuditRun` idempotency keys, priority queue, exponential backoff retries) |
 | **Website Crawler** | Native `fetch` + `cheerio` + DNS/SSRF validation + optional Google PageSpeed Insights v5 API |
+| **AI Suggestions** | Free AI adapter (`OpenRouter`, `Groq`, `Google Gemini`, `Ollama`, or rule-based report analyzer fallback) |
 | **API Docs** | Dynamic OpenAPI 3.0.3 + Swagger UI (`/api-docs`, `/api-docs.json`) |
 | **CI/CD** | GitHub Actions (`.github/workflows/ci.yml`) |
 
@@ -26,6 +27,7 @@ FlowPilot is a subscription SaaS application where users sign up, select a billi
 - **SMTP credentials** (e.g. Gmail App Password, Mailtrap, or Brevo SMTP) for password reset emails
 - **Stripe Test Account** (optional — free, no credit card needed for Test Mode; if omitted, FlowPilot automatically uses the built-in HMAC-signed test billing provider)
 - **Google PageSpeed Insights API Key** (optional — free API key for live Core Web Vitals; if omitted, FlowPilot uses estimated/mock Core Web Vitals)
+- **Free AI API Key / Local Ollama** (optional — OpenRouter, Groq, Google Gemini free tier, or local Ollama; if omitted, FlowPilot uses a deterministic report-based analyzer fallback)
 - **Git**
 
 ---
@@ -53,6 +55,7 @@ Copy-Item Backend/.env.example Backend/.env
    - SMTP Email: `SMTP_HOST`, `SMTP_PORT`, `SMTP_SECURE`, `SMTP_USER`, `SMTP_PASS`, `SMTP_FROM`
    - Billing (Stripe Test Mode or Mock): `BILLING_PROVIDER`, `STRIPE_SECRET_KEY`, `STRIPE_WEBHOOK_SECRET`, `STRIPE_PRO_PRICE_ID`, `STRIPE_BUSINESS_PRICE_ID`, `MOCK_BILLING_WEBHOOK_SECRET`
    - Website Audit & Background Worker: `PAGESPEED_API_KEY`, `CRAWLER_USER_AGENT`, `CRAWL_TIMEOUT_MS`, `AUDIT_WORKER_ENABLED`
+   - AI Suggestions (Section 3.5): `AI_PROVIDER`, `OPENROUTER_API_KEY`, `OPENROUTER_MODEL`, `GROQ_API_KEY`, `GROQ_MODEL`, `GEMINI_API_KEY`, `GEMINI_MODEL`, `OLLAMA_BASE_URL`, `OLLAMA_MODEL`
 
 3. Optionally copy `Frontend/.env.example` to `Frontend/.env` and set `VITE_API_URL` if your backend runs on a custom URL.
 
@@ -72,6 +75,16 @@ Copy-Item Backend/.env.example Backend/.env
 2. Enable **PageSpeed Insights API** (`pagespeedonline.googleapis.com`).
 3. Go to **APIs & Services → Credentials → Create credentials → API key** and paste it into `PAGESPEED_API_KEY=` in `Backend/.env`.
 4. If left blank, FlowPilot automatically falls back to estimated/mock Core Web Vitals (`source: "mock"`).
+
+### How to Set Up a Free AI Model (Optional, No Paid Key Required)
+
+When `AI_PROVIDER=auto` (default), FlowPilot checks keys in order (`OpenRouter` → `Groq` → `Gemini` → built-in rule-based report analyzer):
+
+- **OpenRouter (free)**: Sign in at `https://openrouter.ai`, go to **Keys → Create Key**, set `OPENROUTER_API_KEY=` and `OPENROUTER_MODEL=meta-llama/llama-3.3-70b-instruct:free`.
+- **Groq (free tier)**: Sign in at `https://console.groq.com/keys`, create an API key, set `GROQ_API_KEY=` and `GROQ_MODEL=llama-3.3-70b-versatile`.
+- **Google Gemini (free tier)**: Create a key at `https://aistudio.google.com/apikey`, set `GEMINI_API_KEY=` and `GEMINI_MODEL=gemini-2.5-flash`.
+- **Ollama (local, zero API key)**: Install Ollama locally, run `ollama pull llama3.2`, set `AI_PROVIDER=ollama` and `OLLAMA_BASE_URL=http://127.0.0.1:11434`.
+- **Zero-setup fallback**: If no AI key is provided, FlowPilot analyzes the saved `AuditRun.report` JSON deterministically to produce **SEO**, **Speed**, **Accessibility**, and **Content** recommendations.
 
 ---
 
@@ -203,16 +216,27 @@ All endpoints require Bearer JWT with an active session. Plan limits (active web
 | `DELETE` | `/api/websites/:websiteId` | Bearer JWT | Deletes the website and its `AuditRun` history |
 | `POST` | `/api/websites/:websiteId/audit` | Bearer JWT | Queues a background audit run (`202 Accepted`) and wakes the worker asynchronously (never crawls inside the request handler) |
 | `GET` | `/api/websites/:websiteId/runs` | Bearer JWT | Returns paginated `AuditRun` history for the website (`page`, `limit`) |
-| `GET` | `/api/websites/:websiteId/runs/:runId` | Bearer JWT | Returns full `AuditRun` detail including `report` (`overallScore`, `categoryScores`, `siteChecks`, `pagesCrawled`, `coreWebVitals`, `issues`) and `aiSuggestions` status |
+| `GET` | `/api/websites/:websiteId/runs/:runId` | Bearer JWT | Returns full `AuditRun` detail including `report` (`overallScore`, `categoryScores`, `siteChecks`, `pagesCrawled`, `coreWebVitals`, `issues`) and `aiSuggestions` |
+| `POST` | `/api/websites/:websiteId/runs/:runId/ai-suggestions` | Bearer JWT (Pro / Business) | Generates or retries AI optimization suggestions (`seo`, `speed`, `accessibility`, `content`) from the already-saved `AuditRun.report` |
 
-#### Website Audit & Background Job Behaviour
+#### Website Audit, Background Jobs & AI Behaviour
 
 - **Crawl Scope**: Crawls the homepage plus up to **5 internal pages** with request timeouts (`CRAWL_TIMEOUT_MS`), a clear `User-Agent` (`FlowPilotAuditBot/1.0`), and `robots.txt` `Disallow` compliance.
 - **Checks & Scoring**: Verifies HTTPS, HTTP status code, response time, HTML size, `<title>`, meta description, `<h1>`/`<h2>` headings, image `alt` text, internal link samples, `robots.txt`, `sitemap.xml`, `schema.org` structured data, and optional PageSpeed Insights Core Web Vitals; computes `performance`, `seo`, `accessibility`, `bestPractices`, and an `overallScore` (`0–100`).
+- **AI Suggestions (Section 3.5)**: Runs only after the `AuditRun.report` is saved to MongoDB, sending only the compact structured report JSON (never raw HTML) to produce **SEO**, **Speed**, **Accessibility**, and **Content** updates (skipped on Free plan, enabled on Pro & Business with backoff retries on `429`/transient errors).
 - **Idempotency, Priority & Retries**:
   - `node-cron` ticks every 30s (`Backend/services/audit_job.service.js`), creating `AuditRun` records with unique `idempotencyKey` buckets (`${websiteId}:sched:${bucket}`) so crash restarts never duplicate runs.
   - The worker claims queued runs atomically via `findOneAndUpdate` sorted by `{ priority: -1, createdAt: 1 }` (Business = `10`, Pro = `5`, Free = `1`) with a 2-minute `lockUntil` lease for crash recovery.
   - Transient failures (timeouts, `429`, `5xx`, network errors) retry with exponential backoff (`30s * 2^(attempt - 1)`, max 3 attempts); permanent blocks/errors mark the run `failed` with `failureReason` without crashing the worker.
+
+### Dashboard Screens (Frontend, Section 3.6)
+
+- **Auth** (`/login`, `/signup`, `/forgot-password`, `/reset-password`): signup/login, strong password validation checklist, SMTP forgot/reset password.
+- **Overview** (`/dashboard`): live summary of role, plan, and monitored websites count.
+- **Billing & Plans** (`/billing`): plan comparison, Stripe Test Mode checkout / mock checkout modal, downgrades, cancellations, and webhook history.
+- **Websites List** (`/websites`): live URL verification, add website with optimistic UI, inline label edit, schedule edit, active/pause optimistic toggle with rollback, manual audit trigger, and delete.
+- **Website Detail** (`/websites/:websiteId`): auto-polling run history, structured audit report scores/checks/CWV/issues/pages crawled, and 4-category AI suggestions (`SEO`, `Speed`, `Accessibility`, `Content`) with regenerate button.
+- **Admin Panel** (`/admin/users`): search, role/status filters, pagination, and optimistic enable/disable toggle.
 
 ### Admin (`/api/admin`)
 
@@ -319,6 +343,7 @@ flowpilot-saas/
 │   │   └── website.router.js
 │   ├── services/
 │   │   ├── admin.service.js
+│   │   ├── ai_suggestions.service.js    # OpenRouter/Groq/Gemini/Ollama & rule-based AI analyzer
 │   │   ├── audit_job.service.js         # node-cron scheduler, priority queue, retry & lock worker
 │   │   ├── auth.service.js
 │   │   ├── billing.service.js
@@ -334,6 +359,7 @@ flowpilot-saas/
 │   │   ├── auth.test.js                 # Auth, rotation, RBAC & admin unit tests
 │   │   ├── billing.test.js              # Billing limits, downgrade & webhook unit tests
 │   │   └── websites.test.js             # URL verification, crawl, scoring & worker tests
+│   │   └── ai_suggestions.test.js       # AI suggestion & plan gating unit tests
 │   ├── validations/
 │   │   ├── auth.validation.js           # Request & strong password validation
 │   │   ├── billing.validation.js        # Billing & checkout input validation

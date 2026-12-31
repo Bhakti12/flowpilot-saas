@@ -3,15 +3,18 @@ import { Link } from 'react-router-dom';
 import {
   AlertCircle,
   ArrowRight,
+  Check,
   CheckCircle2,
   Clock,
   Globe,
   Loader2,
   PauseCircle,
+  Pencil,
   Play,
   PlayCircle,
   Plus,
   Trash2,
+  X,
 } from 'lucide-react';
 import * as websitesService from '../../../services/websites.service';
 import AppShell from '../../dashboard/components/AppShell';
@@ -37,6 +40,8 @@ export default function WebsitesListPage() {
 
   const [pendingIds, setPendingIds] = useState(() => new Set());
   const [auditingIds, setAuditingIds] = useState(() => new Set());
+  const [editingId, setEditingId] = useState('');
+  const [editingName, setEditingName] = useState('');
   const [reloadTick, setReloadTick] = useState(0);
 
   useEffect(() => {
@@ -82,21 +87,45 @@ export default function WebsitesListPage() {
       return;
     }
 
+    const trimmedUrl = url.trim();
+    const trimmedName = name.trim();
+    const tempId = `temp-${Date.now()}`;
+    const optimisticSite = {
+      id: tempId,
+      url: trimmedUrl,
+      domain: trimmedUrl.replace(/^https?:\/\//i, '').split('/')[0],
+      name: trimmedName || trimmedUrl.replace(/^https?:\/\//i, '').split('/')[0],
+      schedule,
+      isActive: true,
+      pausedReason: null,
+      lastRunStatus: 'pending',
+      lastScore: null,
+      lastRunAt: null,
+      isOptimistic: true,
+    };
+
     setIsCreating(true);
+    setWebsites((prev) => [optimisticSite, ...prev]);
+
     try {
       const res = await websitesService.createWebsite({
-        url: url.trim(),
-        name: name.trim(),
+        url: trimmedUrl,
+        name: trimmedName,
         schedule,
       });
       const createdSite = res.data?.website;
       if (createdSite) {
-        setWebsites((prev) => [createdSite, ...prev]);
+        setWebsites((prev) =>
+          prev.map((item) => (item.id === tempId ? createdSite : item))
+        );
+      } else {
+        setWebsites((prev) => prev.filter((item) => item.id !== tempId));
       }
       setUrl('');
       setName('');
       setNotice('Website verified, saved, and initial background audit queued.');
     } catch (err) {
+      setWebsites((prev) => prev.filter((item) => item.id !== tempId));
       setFormError(err.message || 'Unable to add website.');
     } finally {
       setIsCreating(false);
@@ -196,6 +225,44 @@ export default function WebsitesListPage() {
       setFormError(err.message || 'Unable to queue audit.');
     } finally {
       setAuditingIds((prev) => {
+        const next = new Set(prev);
+        next.delete(site.id);
+        return next;
+      });
+    }
+  }
+
+  async function handleSaveName(site) {
+    const nextName = editingName.trim() || site.domain;
+    setEditingId('');
+    if (nextName === site.name) {
+      return;
+    }
+
+    setFormError('');
+    setNotice('');
+    setPendingIds((prev) => {
+      const next = new Set(prev);
+      next.add(site.id);
+      return next;
+    });
+
+    setWebsites((prev) =>
+      prev.map((item) => (item.id === site.id ? { ...item, name: nextName } : item))
+    );
+
+    try {
+      const res = await websitesService.updateWebsite(site.id, { name: nextName });
+      const updated = res.data?.website;
+      if (updated) {
+        setWebsites((prev) => prev.map((item) => (item.id === updated.id ? updated : item)));
+      }
+      setNotice('Website label updated.');
+    } catch (err) {
+      setWebsites((prev) => prev.map((item) => (item.id === site.id ? site : item)));
+      setFormError(err.message || 'Failed to update website label.');
+    } finally {
+      setPendingIds((prev) => {
         const next = new Set(prev);
         next.delete(site.id);
         return next;
@@ -387,12 +454,62 @@ export default function WebsitesListPage() {
                   >
                     <div className="min-w-0 space-y-1">
                       <div className="flex flex-wrap items-center gap-2">
-                        <Link
-                          to={`/websites/${site.id}`}
-                          className="text-base font-bold text-slate-900 hover:text-blue-600"
-                        >
-                          {site.name || site.domain}
-                        </Link>
+                        {editingId === site.id ? (
+                          <div className="flex items-center gap-1.5">
+                            <input
+                              type="text"
+                              value={editingName}
+                              onChange={(e) => setEditingName(e.target.value)}
+                              className="rounded-lg border border-blue-200 bg-white px-2.5 py-1 text-sm font-semibold text-slate-900 focus:border-blue-400 focus:outline-none"
+                              aria-label={`Edit label for ${site.domain}`}
+                            />
+                            <button
+                              type="button"
+                              onClick={() => handleSaveName(site)}
+                              className="rounded-lg bg-blue-600 p-1.5 text-white hover:bg-blue-700"
+                              aria-label="Save label"
+                            >
+                              <Check className="h-3.5 w-3.5" />
+                            </button>
+                            <button
+                              type="button"
+                              onClick={() => setEditingId('')}
+                              className="rounded-lg border border-slate-200 bg-white p-1.5 text-slate-500 hover:bg-slate-50"
+                              aria-label="Cancel edit"
+                            >
+                              <X className="h-3.5 w-3.5" />
+                            </button>
+                          </div>
+                        ) : (
+                          <>
+                            {site.isOptimistic ? (
+                              <span className="text-base font-bold text-slate-700">
+                                {site.name || site.domain}
+                              </span>
+                            ) : (
+                              <Link
+                                to={`/websites/${site.id}`}
+                                className="text-base font-bold text-slate-900 hover:text-blue-600"
+                              >
+                                {site.name || site.domain}
+                              </Link>
+                            )}
+                            {!site.isOptimistic ? (
+                              <button
+                                type="button"
+                                disabled={isPending}
+                                onClick={() => {
+                                  setEditingId(site.id);
+                                  setEditingName(site.name || site.domain);
+                                }}
+                                className="rounded-lg p-1 text-slate-400 hover:bg-blue-50 hover:text-blue-600"
+                                aria-label={`Edit ${site.domain}`}
+                              >
+                                <Pencil className="h-3.5 w-3.5" />
+                              </button>
+                            ) : null}
+                          </>
+                        )}
                         {site.isActive ? (
                           <span className="inline-flex items-center gap-1 rounded-full bg-blue-500/10 px-2.5 py-0.5 text-xs font-semibold text-blue-700">
                             <PlayCircle className="h-3 w-3" />
@@ -431,7 +548,7 @@ export default function WebsitesListPage() {
                     <div className="flex flex-wrap items-center gap-2">
                       <select
                         value={site.schedule}
-                        disabled={isPending}
+                        disabled={isPending || site.isOptimistic}
                         onChange={(e) => handleScheduleChange(site, e.target.value)}
                         aria-label={`Schedule for ${site.domain}`}
                         className="rounded-xl border border-blue-100 bg-white px-2.5 py-1.5 text-xs font-medium text-slate-700 focus:border-blue-400 focus:outline-none disabled:opacity-50"
@@ -445,7 +562,7 @@ export default function WebsitesListPage() {
 
                       <button
                         type="button"
-                        disabled={isPending || isAuditing || !site.isActive}
+                        disabled={isPending || isAuditing || !site.isActive || site.isOptimistic}
                         onClick={() => handleTriggerAudit(site)}
                         className="inline-flex items-center gap-1 rounded-xl border border-blue-200 bg-blue-500/10 px-3 py-1.5 text-xs font-semibold text-blue-700 hover:bg-blue-500/20 disabled:opacity-50"
                       >
@@ -459,7 +576,7 @@ export default function WebsitesListPage() {
 
                       <button
                         type="button"
-                        disabled={isPending}
+                        disabled={isPending || site.isOptimistic}
                         onClick={() => handleToggleActive(site)}
                         className={`rounded-xl border px-3 py-1.5 text-xs font-semibold transition-colors disabled:opacity-50 ${
                           site.isActive
@@ -470,17 +587,19 @@ export default function WebsitesListPage() {
                         {site.isActive ? 'Pause' : 'Enable'}
                       </button>
 
-                      <Link
-                        to={`/websites/${site.id}`}
-                        className="inline-flex items-center gap-1 rounded-xl border border-purple-200/80 bg-white px-3 py-1.5 text-xs font-semibold text-purple-700 hover:bg-purple-50"
-                      >
-                        <span>Details</span>
-                        <ArrowRight className="h-3.5 w-3.5" />
-                      </Link>
+                      {!site.isOptimistic ? (
+                        <Link
+                          to={`/websites/${site.id}`}
+                          className="inline-flex items-center gap-1 rounded-xl border border-purple-200/80 bg-white px-3 py-1.5 text-xs font-semibold text-purple-700 hover:bg-purple-50"
+                        >
+                          <span>Details</span>
+                          <ArrowRight className="h-3.5 w-3.5" />
+                        </Link>
+                      ) : null}
 
                       <button
                         type="button"
-                        disabled={isPending}
+                        disabled={isPending || site.isOptimistic}
                         onClick={() => handleDeleteWebsite(site)}
                         className="rounded-xl border border-pink-200 bg-pink-500/10 p-1.5 text-pink-700 hover:bg-pink-500/20 disabled:opacity-50"
                         aria-label={`Delete ${site.domain}`}

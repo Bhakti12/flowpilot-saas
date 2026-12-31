@@ -38,6 +38,17 @@ const envConfig = Object.freeze({
     maxInternalPages: 5,
     workerEnabled: process.env.AUDIT_WORKER_ENABLED !== 'false',
   }),
+  ai: Object.freeze({
+    provider: (process.env.AI_PROVIDER || 'auto').toLowerCase(),
+    openRouterApiKey: process.env.OPENROUTER_API_KEY || '',
+    openRouterModel: process.env.OPENROUTER_MODEL || 'meta-llama/llama-3.3-70b-instruct:free',
+    groqApiKey: process.env.GROQ_API_KEY || '',
+    groqModel: process.env.GROQ_MODEL || 'llama-3.3-70b-versatile',
+    geminiApiKey: process.env.GEMINI_API_KEY || '',
+    geminiModel: process.env.GEMINI_MODEL || 'gemini-2.5-flash',
+    ollamaBaseUrl: process.env.OLLAMA_BASE_URL || 'http://127.0.0.1:11434',
+    ollamaModel: process.env.OLLAMA_MODEL || 'llama3.2',
+  }),
 });
 
 module.exports = envConfig;

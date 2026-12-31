@@ -135,7 +135,7 @@ async function claimNextEligibleAuditRun(now = new Date(), lockDurationMs = 1200
   }
 }
 
-async function markAuditRunCompleted(runId, { report, aiSuggestionsStatus }) {
+async function markAuditRunCompleted(runId, { report, aiSuggestions }) {
   try {
     return await AuditRun.findByIdAndUpdate(
       runId,
@@ -146,8 +146,8 @@ async function markAuditRunCompleted(runId, { report, aiSuggestionsStatus }) {
           completedAt: new Date(),
           failureReason: null,
           report,
-          aiSuggestions: {
-            status: aiSuggestionsStatus,
+          aiSuggestions: aiSuggestions || {
+            status: 'skipped',
             model: '',
             summary: '',
             recommendations: { seo: [], speed: [], accessibility: [], content: [] },
@@ -159,6 +159,19 @@ async function markAuditRunCompleted(runId, { report, aiSuggestionsStatus }) {
     );
   } catch (error) {
     console.error('websiteRepository.markAuditRunCompleted failed:', error.message);
+    throw error;
+  }
+}
+
+async function updateAuditRunAiSuggestions(runId, aiSuggestions) {
+  try {
+    return await AuditRun.findByIdAndUpdate(
+      runId,
+      { $set: { aiSuggestions } },
+      { returnDocument: 'after' }
+    ).lean();
+  } catch (error) {
+    console.error('websiteRepository.updateAuditRunAiSuggestions failed:', error.message);
     throw error;
   }
 }
@@ -256,6 +269,7 @@ module.exports = {
   createAuditRunIdempotent,
   claimNextEligibleAuditRun,
   markAuditRunCompleted,
+  updateAuditRunAiSuggestions,
   scheduleAuditRunRetry,
   markAuditRunFailed,
   listAuditRunsByWebsite,

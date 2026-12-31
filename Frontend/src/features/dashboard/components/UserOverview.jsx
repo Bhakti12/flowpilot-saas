@@ -1,10 +1,46 @@
+import { useEffect, useState } from 'react';
 import { Link } from 'react-router-dom';
-import { Globe, KeyRound, ShieldCheck, Sparkles, Users } from 'lucide-react';
+import { Globe, KeyRound, Loader2, ShieldCheck, Sparkles, Users } from 'lucide-react';
+import * as websitesService from '../../../services/websites.service';
 import { useAuth } from '../../auth/context/useAuth';
 import AppShell from './AppShell';
 
 export default function UserOverview() {
   const { user } = useAuth();
+  const [websites, setWebsites] = useState([]);
+  const [planLimits, setPlanLimits] = useState(null);
+  const [isLoading, setIsLoading] = useState(true);
+
+  useEffect(() => {
+    const controller = new AbortController();
+
+    async function loadSummary() {
+      try {
+        const res = await websitesService.listWebsites({ signal: controller.signal });
+        if (!controller.signal.aborted) {
+          setWebsites(res.data?.websites || []);
+          setPlanLimits(res.data?.planLimits || null);
+        }
+      } catch {
+      } finally {
+        if (!controller.signal.aborted) {
+          setIsLoading(false);
+        }
+      }
+    }
+
+    loadSummary();
+
+    return () => {
+      controller.abort();
+    };
+  }, []);
+
+  const activeCount = websites.filter((site) => site.isActive).length;
+  const maxLabel =
+    planLimits?.maxWebsites === null || planLimits?.maxWebsites === undefined
+      ? 'Unlimited'
+      : planLimits.maxWebsites;
 
   return (
     <AppShell>
@@ -22,15 +58,25 @@ export default function UserOverview() {
               <p className="mt-1 text-sm text-slate-600">{user?.email}</p>
             </div>
 
-            {user?.role === 'admin' ? (
+            <div className="flex flex-wrap gap-2.5">
               <Link
-                to="/admin/users"
+                to="/websites"
                 className="inline-flex items-center justify-center gap-2 rounded-xl bg-gradient-to-r from-blue-600 via-indigo-600 to-purple-600 px-4 py-2.5 text-sm font-semibold text-white shadow-md shadow-blue-500/20 transition-opacity hover:opacity-95"
               >
-                <Users className="h-4 w-4" />
-                <span>Manage Users</span>
+                <Globe className="h-4 w-4" />
+                <span>Manage Websites</span>
               </Link>
-            ) : null}
+
+              {user?.role === 'admin' ? (
+                <Link
+                  to="/admin/users"
+                  className="inline-flex items-center justify-center gap-2 rounded-xl border border-purple-200 bg-purple-500/10 px-4 py-2.5 text-sm font-semibold text-purple-700 hover:bg-purple-500/20"
+                >
+                  <Users className="h-4 w-4" />
+                  <span>Manage Users</span>
+                </Link>
+              ) : null}
+            </div>
           </div>
         </section>
 
@@ -73,12 +119,18 @@ export default function UserOverview() {
                 <Globe className="h-5 w-5" />
               </div>
               <div>
-                <p className="text-xs font-medium text-slate-500">Website Audits</p>
-                <p className="text-base font-bold text-slate-900">Ready</p>
+                <p className="text-xs font-medium text-slate-500">Websites Monitored</p>
+                <p className="text-base font-bold text-slate-900">
+                  {isLoading ? (
+                    <Loader2 className="h-4 w-4 animate-spin text-pink-600" />
+                  ) : (
+                    `${activeCount} / ${maxLabel}`
+                  )}
+                </p>
               </div>
             </div>
             <p className="mt-3 text-xs text-slate-600">
-              Add real websites for scheduled crawls and review audit reports.{' '}
+              Add real websites for scheduled crawls and AI suggestions.{' '}
               <Link to="/websites" className="font-semibold text-pink-700 hover:underline">
                 Open websites
               </Link>

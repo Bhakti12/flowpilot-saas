@@ -129,6 +129,22 @@ async function getRunDetail(req, res, next) {
   }
 }
 
+async function generateAiSuggestions(req, res, next) {
+  try {
+    const run = await websiteService.regenerateRunAiSuggestions({
+      user: req.user,
+      websiteId: req.params.websiteId,
+      runId: req.params.runId,
+    });
+    return sendSuccess(res, {
+      message: 'AI suggestions generated successfully',
+      data: { run },
+    });
+  } catch (error) {
+    return next(error);
+  }
+}
+
 module.exports = {
   listWebsites,
   createWebsite,
@@ -138,4 +154,5 @@ module.exports = {
   triggerAudit,
   listRuns,
   getRunDetail,
+  generateAiSuggestions,
 };
