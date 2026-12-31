@@ -123,6 +123,13 @@ function buildOpenApiSpec(app) {
       };
     }
 
+    if (
+      openApiPath.startsWith('/api/admin') ||
+      ['/api/auth/me', '/api/auth/logout-all'].includes(openApiPath)
+    ) {
+      operation.security = [{ bearerAuth: [] }];
+    }
+
     paths[openApiPath][method] = operation;
   }
 
@@ -171,8 +178,12 @@ function buildOpenApiSpec(app) {
 }
 
 function setupSwagger(app) {
-  app.get('/api-docs.json', (_req, res) => {
-    res.json(buildOpenApiSpec(app));
+  app.get('/api-docs.json', (_req, res, next) => {
+    try {
+      res.json(buildOpenApiSpec(app));
+    } catch (error) {
+      next(error);
+    }
   });
 
   app.use(

@@ -12,11 +12,24 @@ class AppError extends Error {
   }
 }
 
+function asyncHandler(fn) {
+  return (req, res, next) => {
+    Promise.resolve(fn(req, res, next)).catch(next);
+  };
+}
+
 function notFoundHandler(req, _res, next) {
   next(new AppError(`Route not found: ${req.method} ${req.originalUrl}`, 404));
 }
 
 function normalizeError(err) {
+  if (!err || typeof err !== 'object') {
+    return {
+      statusCode: 500,
+      message: 'Internal Server Error',
+    };
+  }
+
   if (err instanceof AppError) {
     return {
       statusCode: err.statusCode,
@@ -52,10 +65,38 @@ function normalizeError(err) {
     };
   }
 
-  if (err.type === 'entity.parse.failed') {
+  if (err.name === 'TokenExpiredError') {
+    return {
+      statusCode: 401,
+      message: 'Authentication token expired',
+    };
+  }
+
+  if (err.name === 'JsonWebTokenError' || err.name === 'NotBeforeError') {
+    return {
+      statusCode: 401,
+      message: 'Invalid authentication token',
+    };
+  }
+
+  if (err.name === 'MongoNetworkError' || err.name === 'MongoServerSelectionError') {
+    return {
+      statusCode: 503,
+      message: 'Database service temporarily unavailable',
+    };
+  }
+
+  if (err.type === 'entity.parse.failed' || err instanceof SyntaxError) {
     return {
       statusCode: 400,
       message: 'Invalid JSON payload',
+    };
+  }
+
+  if (err.type === 'entity.too.large') {
+    return {
+      statusCode: 413,
+      message: 'Request payload is too large',
     };
   }
 
@@ -67,7 +108,11 @@ function normalizeError(err) {
   };
 }
 
-function errorHandler(err, _req, res, _next) {
+function errorHandler(err, _req, res, next) {
+  if (res.headersSent) {
+    return next(err);
+  }
+
   const { statusCode, message, errors } = normalizeError(err);
 
   if (statusCode >= 500) {
@@ -84,6 +129,7 @@ function errorHandler(err, _req, res, _next) {
 
 module.exports = {
   AppError,
+  asyncHandler,
   notFoundHandler,
   errorHandler,
 };

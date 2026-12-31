@@ -8,6 +8,21 @@ const envConfig = Object.freeze({
   mongodbUrl: process.env.MONGODB_URL || '',
   nodeEnv: process.env.NODE_ENV || 'development',
   isProduction: process.env.NODE_ENV === 'production',
+  clientUrl: process.env.CLIENT_URL || 'http://localhost:5173',
+  jwtAccessSecret: process.env.JWT_ACCESS_SECRET || 'dev-flowpilot-access-secret',
+  jwtAccessExpiresIn: process.env.JWT_ACCESS_EXPIRES_IN || '15m',
+  refreshTokenExpiresDays: Number(process.env.REFRESH_TOKEN_EXPIRES_DAYS) || 7,
+  resetTokenExpiresMinutes: Number(process.env.RESET_TOKEN_EXPIRES_MINUTES) || 15,
+  bcryptSaltRounds: Number(process.env.BCRYPT_SALT_ROUNDS) || 10,
+  cookieSecure: process.env.COOKIE_SECURE === 'true' || process.env.NODE_ENV === 'production',
+  smtp: Object.freeze({
+    host: process.env.SMTP_HOST || '',
+    port: Number(process.env.SMTP_PORT) || 587,
+    secure: process.env.SMTP_SECURE === 'true',
+    user: process.env.SMTP_USER || '',
+    pass: process.env.SMTP_PASS || '',
+    from: process.env.SMTP_FROM || process.env.SMTP_USER || 'no-reply@flowpilot.com',
+  }),
 });
 
 module.exports = envConfig;

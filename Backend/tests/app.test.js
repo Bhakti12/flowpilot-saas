@@ -5,7 +5,7 @@ const express = require('express');
 const mongoose = require('mongoose');
 const envConfig = require('../configs/env_config');
 const { sendSuccess, sendError } = require('../configs/response');
-const { AppError, notFoundHandler, errorHandler } = require('../configs/error_handler');
+const { AppError, asyncHandler, notFoundHandler, errorHandler } = require('../configs/error_handler');
 const { setupSwagger, buildOpenApiSpec } = require('../configs/swagger');
 const {
   User,
@@ -101,6 +101,39 @@ test('errorHandler normalizes duplicate key error to 409', () => {
   assert.equal(res.statusCode, 409);
   assert.equal(res.body.success, false);
   assert.equal(res.body.message, 'Duplicate value for email');
+});
+
+test('errorHandler normalizes JWT, DB network, and payload errors and guards headersSent', async () => {
+  const resJwt = createMockRes();
+  errorHandler(Object.assign(new Error('expired'), { name: 'TokenExpiredError' }), {}, resJwt, () => {});
+  assert.equal(resJwt.statusCode, 401);
+
+  const resDb = createMockRes();
+  errorHandler(Object.assign(new Error('down'), { name: 'MongoNetworkError' }), {}, resDb, () => {});
+  assert.equal(resDb.statusCode, 503);
+
+  const resLarge = createMockRes();
+  errorHandler(Object.assign(new Error('large'), { type: 'entity.too.large' }), {}, resLarge, () => {});
+  assert.equal(resLarge.statusCode, 413);
+
+  let forwardedToExpress = null;
+  errorHandler(
+    new Error('already sent'),
+    {},
+    { headersSent: true },
+    (err) => {
+      forwardedToExpress = err;
+    }
+  );
+  assert.equal(forwardedToExpress.message, 'already sent');
+
+  let caughtAsync = null;
+  await asyncHandler(async () => {
+    throw new AppError('Boom', 422);
+  })({}, {}, (err) => {
+    caughtAsync = err;
+  });
+  assert.equal(caughtAsync.statusCode, 422);
 });
 
 test('buildOpenApiSpec automatically discovers Express routes and params', () => {

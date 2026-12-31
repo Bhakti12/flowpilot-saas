@@ -8,8 +8,8 @@ FlowPilot is a subscription SaaS application where users sign up, select a billi
 
 | Layer | Technology |
 | --- | --- |
-| **Frontend** | React 19, Vite, Tailwind CSS v4 (`@tailwindcss/vite`), Oxlint |
-| **Backend** | Node.js, Express 5, Mongoose 9, `dotenv`, `bcrypt`, `swagger-ui-express`, Oxlint, `node --test` |
+| **Frontend** | React 19, React Router, Context API, Vite, Tailwind CSS v4 (`@tailwindcss/vite`), Lucide React, Oxlint |
+| **Backend** | Node.js, Express 5, Mongoose 9, `dotenv`, `bcrypt`, `jsonwebtoken`, `cookie-parser`, `cors`, `nodemailer`, `swagger-ui-express`, Oxlint, `node --test` |
 | **Database** | MongoDB (local MongoDB or MongoDB Atlas M0 free tier) |
 | **API Docs** | Dynamic OpenAPI 3.0.3 + Swagger UI (`/api-docs`, `/api-docs.json`) |
 | **CI/CD** | GitHub Actions (`.github/workflows/ci.yml`) |
@@ -20,15 +20,16 @@ FlowPilot is a subscription SaaS application where users sign up, select a billi
 
 - **Node.js** v22+ (includes `npm` and `node --test`)
 - **MongoDB** (local MongoDB Community Server or a free MongoDB Atlas M0 cluster)
+- **SMTP credentials** (e.g. Gmail App Password, Mailtrap, or Brevo SMTP) for password reset emails
 - **Git**
 
 ---
 
 ## Environment Setup
 
-Do **not** commit your `.env` file. A template is provided at `Backend/.env.example` with placeholder keys.
+Do **not** commit `.env` files. Safe placeholder templates are provided at `Backend/.env.example` and `Frontend/.env.example`.
 
-1. Copy the example environment file:
+1. Copy the Backend example environment file:
 
 ```bash
 # macOS / Linux
@@ -40,7 +41,13 @@ cp Backend/.env.example Backend/.env
 Copy-Item Backend/.env.example Backend/.env
 ```
 
-2. Open `Backend/.env` and replace the placeholders (`PORT`, `MONGODB_URL`, `NODE_ENV`) with your local or deployment values.
+2. Open `Backend/.env` and replace all placeholder values:
+   - Server & DB: `PORT`, `MONGODB_URL`, `NODE_ENV`, `CLIENT_URL`
+   - Auth & Security: `JWT_ACCESS_SECRET`, `JWT_ACCESS_EXPIRES_IN`, `REFRESH_TOKEN_EXPIRES_DAYS`, `RESET_TOKEN_EXPIRES_MINUTES`, `BCRYPT_SALT_ROUNDS`, `COOKIE_SECURE`
+   - Default Admin Bootstrap: `ADMIN_EMAIL`, `ADMIN_PASSWORD`, `ADMIN_NAME`
+   - SMTP Email: `SMTP_HOST`, `SMTP_PORT`, `SMTP_SECURE`, `SMTP_USER`, `SMTP_PASS`, `SMTP_FROM`
+
+3. Optionally copy `Frontend/.env.example` to `Frontend/.env` and set `VITE_API_URL` if your backend runs on a custom URL.
 
 ---
 
@@ -54,10 +61,8 @@ npm install
 npm start
 ```
 
-- Uses `nodemon index.js` (defined in `Backend/package.json`).
-- **Health check**: `GET /health`
-- **Swagger UI**: `/api-docs`
-- **OpenAPI JSON**: `/api-docs.json`
+- Runs `nodemon index.js` (defined in `Backend/package.json`).
+- Automatically connects to MongoDB and ensures a default admin account exists (`Backend/configs/seed_admin.js`) if none is present. You can also run `npm run seed:admin` manually.
 
 Run Backend lint and tests:
 
@@ -87,6 +92,60 @@ npm run build
 
 ---
 
+## Swagger & Automatic API Discovery
+
+Swagger is configured in `Backend/configs/swagger.js` using `swagger-ui-express` with a dynamic OpenAPI 3.0.3 spec generator (`buildOpenApiSpec`):
+
+- **Swagger UI**: `GET /api-docs`
+- **OpenAPI JSON Spec**: `GET /api-docs.json`
+
+### How Automatic Discovery Works
+
+- Every request to `/api-docs.json` inspects Express 5's `app.router.stack` recursively (including nested `express.Router()` mounts).
+- Route paths, HTTP methods, `:param` path parameters (converted to `{param}`), tags inferred from URL segments, JSON request bodies for `POST`/`PUT`/`PATCH`, and standard response schemas (`ApiSuccessResponse`, `ApiErrorResponse`) are generated automatically with **no JSDoc/comment annotations needed**.
+- Protected routes (`/api/auth/me`, `/api/auth/logout-all`, `/api/admin/*`) automatically attach `bearerAuth` so you can click **Authorize** in Swagger UI and supply a Bearer JWT token.
+
+---
+
+## API Endpoints
+
+All endpoints return a standardized JSON envelope from `Backend/configs/response.js`:
+
+- **Success**: `{ "success": true, "statusCode": 200, "message": "...", "data": ..., "meta?": ... }`
+- **Error**: `{ "success": false, "statusCode": 400, "message": "...", "errors?": ... }`
+
+### System
+
+| Method | Endpoint | Auth | Description |
+| --- | --- | --- | --- |
+| `GET` | `/health` | Public | Server health check (`environment`, `uptime`) |
+| `GET` | `/api-docs` | Public | Interactive Swagger UI |
+| `GET` | `/api-docs.json` | Public | Dynamic OpenAPI 3.0.3 JSON specification |
+
+### Authentication (`/api/auth`)
+
+| Method | Endpoint | Auth | Description |
+| --- | --- | --- | --- |
+| `POST` | `/api/auth/signup` | Public | Register a `user` account; enforces strong password rules (8–128 chars, uppercase, lowercase, number, special char), hashes with `bcrypt`, returns JWT access token, sets HttpOnly `flowpilot_refresh` cookie |
+| `POST` | `/api/auth/login` | Public | Authenticate with email & password; rejects disabled accounts (`403`); issues JWT access token + HttpOnly refresh cookie |
+| `POST` | `/api/auth/refresh` | Refresh Cookie / Body | Rotates refresh token within its `familyId`; revokes entire token family if token reuse is detected |
+| `POST` | `/api/auth/logout` | Cookie / Session | Revokes the active refresh token family and clears the `flowpilot_refresh` cookie |
+| `POST` | `/api/auth/logout-all` | Bearer JWT + Active Session | Revokes all active sessions for the authenticated user |
+| `POST` | `/api/auth/forgot-password` | Public | Generates a time-limited, single-use reset token and sends a reset link via SMTP (`nodemailer`) |
+| `POST` | `/api/auth/reset-password` | Public | Validates single-use token, blocks reusing current or recent passwords (`passwordHistory`), updates `bcrypt` hash, and revokes all active sessions |
+| `GET` | `/api/auth/me` | Bearer JWT + Active Session | Returns the authenticated user's profile |
+
+### Admin (`/api/admin`)
+
+Requires Bearer JWT with an active session and `role: "admin"`.
+
+| Method | Endpoint | Auth | Description |
+| --- | --- | --- | --- |
+| `GET` | `/api/admin/users` | Admin | List users with `search`, `role`, `isDisabled`, `page`, and `limit` query filters |
+| `PATCH` | `/api/admin/users/:userId/status` | Admin | Enable or disable a user account (`{ "isDisabled": boolean }`); prevents self-disable and revokes all active sessions when disabling |
+
+---
+
 ## Database Choice & Why
 
 **Database:** **MongoDB** (accessed via **Mongoose** ODM)
@@ -109,7 +168,7 @@ All Mongoose models live in `Backend/models/`.
 
 | Collection | Model File | Purpose |
 | --- | --- | --- |
-| `users` | `Backend/models/user.model.js` | Account identity, hashed password, role (`user`/`admin`), account disable flag, cached `currentPlan` |
+| `users` | `Backend/models/user.model.js` | Account identity, `bcrypt` `passwordHash`, `passwordHistory` (last 5 hashes), role (`user`/`admin`), `isDisabled`, cached `currentPlan` |
 | `refresh_tokens` | `Backend/models/refresh_token.model.js` | Hashed JWT refresh tokens, `familyId` rotation tracking, revocation (`revokedAt`), TTL expiry |
 | `password_reset_tokens` | `Backend/models/password_reset_token.model.js` | Hashed single-use password reset tokens (`usedAt`) with TTL expiry |
 | `subscriptions` | `Backend/models/subscription.model.js` | Active user subscription, gateway `provider`, `plan`, `status`, period end |
@@ -123,13 +182,15 @@ All Mongoose models live in `Backend/models/`.
    - `refresh_tokens`, `websites`, and `audit_runs` are **referenced** in separate collections via `userId` / `websiteId` because users can accumulate many sessions, websites, and historical runs over time—preventing MongoDB's 16 MB document limit and avoiding document-level write contention.
    - `report` (homepage + max 5 internal pages) and `aiSuggestions` are **embedded** inside each `audit_runs` document because their size is strictly bounded (no raw HTML is stored) and the website detail screen always fetches run history, the audit report, and AI suggestions together in a single query.
 2. **Refresh Token Rotation & Theft Detection (`refresh_tokens`)**
-   - Storing `tokenHash`, `familyId`, `replacedByTokenHash`, and `revokedAt` enables multi-device sessions, immediate logout revocation, and family-wide revocation if a rotated token is reused.
-3. **Idempotent Billing Webhooks (`webhook_events` + `subscriptions`)**
+   - Storing `tokenHash`, `familyId`, `replacedByTokenHash`, and `revokedAt` enables multi-device sessions, immediate logout revocation, active session verification during API requests, and family-wide revocation if a rotated token is reused.
+3. **Password Reuse Protection (`users.passwordHistory`)**
+   - Keeping the last 5 `bcrypt` hashes allows `resetPassword` to reject previously used passwords before consuming the reset token.
+4. **Idempotent Billing Webhooks (`webhook_events` + `subscriptions`)**
    - Payment providers retry webhook deliveries. A unique index on `{ provider: 1, eventId: 1 }` prevents duplicate state transitions, while `subscriptions` stores the authoritative billing state.
-4. **Safe Plan Downgrades (`websites`)**
+5. **Safe Plan Downgrades (`websites`)**
    - Storing `isActive` and `pausedReason` (`user`, `plan_downgrade`, `admin`) allows downgrading a Business user to Free by pausing excess websites without deleting historical audit data.
    - Indexing `{ isActive: 1, nextRunAt: 1 }` enables fast scheduler polling for due websites.
-5. **Crash-Safe, Retryable Background Audits (`audit_runs`)**
+6. **Crash-Safe, Retryable Background Audits (`audit_runs`)**
    - `idempotencyKey` (unique index) prevents duplicate audit runs if a worker crashes and restarts for the same schedule window.
    - `lockUntil`, `attemptCount`, `maxAttempts`, `nextRetryAt`, `priority`, and `failureReason` support exponential-backoff retries, Business-plan queue priority, and graceful error recording when a target site is unreachable.
 
@@ -145,12 +206,16 @@ flowpilot-saas/
 ├── Backend/
 │   ├── configs/
 │   │   ├── env_config.js                # Centralized frozen env config (dotenv)
-│   │   ├── error_handler.js             # AppError, 404 handler, global error middleware
+│   │   ├── error_handler.js             # AppError, asyncHandler, 404 & global error middleware
 │   │   ├── mongodb_connection.js        # Mongoose MongoDB initialization
 │   │   ├── response.js                  # Standardized sendSuccess / sendError helpers
+│   │   ├── seed_admin.js                # Automatic & CLI admin account seeding
 │   │   └── swagger.js                   # Dynamic OpenAPI 3.0.3 & Swagger UI setup
 │   ├── controllers/
+│   │   ├── admin.controller.js
+│   │   └── auth.controller.js
 │   ├── middlewares/
+│   │   └── auth.middleware.js           # authenticate (JWT + active session) & requireRole
 │   ├── models/
 │   │   ├── audit_run.model.js
 │   │   ├── index.js
@@ -161,25 +226,62 @@ flowpilot-saas/
 │   │   ├── webhook_event.model.js
 │   │   └── website.model.js
 │   ├── repositories/
+│   │   ├── auth_token.repository.js
+│   │   └── user.repository.js
 │   ├── routers/
+│   │   ├── admin.router.js
+│   │   └── auth.router.js
 │   ├── services/
+│   │   ├── admin.service.js
+│   │   ├── auth.service.js
+│   │   ├── email.service.js             # Nodemailer SMTP password reset delivery
+│   │   └── token.service.js
 │   ├── tests/
-│   │   └── app.test.js                  # Backend unit & schema tests
+│   │   ├── app.test.js                  # Config, error handler, Swagger & schema tests
+│   │   └── auth.test.js                 # Auth, rotation, RBAC & admin unit tests
 │   ├── validations/
+│   │   └── auth.validation.js           # Request & strong password validation
 │   ├── .env.example                     # Safe environment variable template
 │   ├── .gitignore
-│   ├── index.js                         # Express app & server startup
+│   ├── index.js                         # Express app, graceful shutdown & server startup
 │   └── package.json
 ├── Frontend/
 │   ├── public/
 │   ├── src/
+│   │   ├── components/
+│   │   │   └── ErrorBoundary.jsx        # Global React error recovery boundary
+│   │   ├── features/
+│   │   │   ├── admin/
+│   │   │   │   └── components/
+│   │   │   │       └── AdminUsersPanel.jsx
+│   │   │   ├── auth/
+│   │   │   │   ├── components/
+│   │   │   │   │   ├── AuthLayout.jsx
+│   │   │   │   │   ├── ForgotPasswordForm.jsx
+│   │   │   │   │   ├── LoginForm.jsx
+│   │   │   │   │   ├── ProtectedRoute.jsx
+│   │   │   │   │   ├── ResetPasswordForm.jsx
+│   │   │   │   │   └── SignupForm.jsx
+│   │   │   │   ├── context/
+│   │   │   │   │   ├── AuthContext.jsx
+│   │   │   │   │   └── useAuth.js
+│   │   │   │   └── utils/
+│   │   │   │       └── passwordValidation.js
+│   │   │   └── dashboard/
+│   │   │       └── components/
+│   │   │           ├── AppShell.jsx
+│   │   │           └── UserOverview.jsx
+│   │   ├── services/
+│   │   │   ├── admin.service.js
+│   │   │   ├── apiClient.js             # Fetch wrapper with timeout & auto token refresh
+│   │   │   └── auth.service.js
 │   │   ├── App.jsx
 │   │   ├── index.css                    # Tailwind CSS v4 entry
 │   │   └── main.jsx
+│   ├── .env.example                     # Safe frontend env template
 │   ├── .gitignore
 │   ├── .oxlintrc.json
 │   ├── index.html
 │   ├── package.json
 │   └── vite.config.js                   # Vite + React + Tailwind plugin config
 └── README.md
-```

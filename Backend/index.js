@@ -1,14 +1,39 @@
 const express = require('express');
+const cors = require('cors');
+const cookieParser = require('cookie-parser');
+const mongoose = require('mongoose');
 const envConfig = require('./configs/env_config');
 const connectMongoDB = require('./configs/mongodb_connection');
+const { ensureDefaultAdmin } = require('./configs/seed_admin');
 const { sendSuccess } = require('./configs/response');
 const { notFoundHandler, errorHandler } = require('./configs/error_handler');
 const { setupSwagger } = require('./configs/swagger');
+const authRouter = require('./routers/auth.router');
+const adminRouter = require('./routers/admin.router');
 
 const app = express();
 
-app.use(express.json());
-app.use(express.urlencoded({ extended: true }));
+const allowedOrigins = new Set(
+  [envConfig.clientUrl, ...(envConfig.isProduction ? [] : ['http://localhost:5173', 'http://127.0.0.1:5173'])]
+    .flatMap((value) => String(value || '').split(','))
+    .map((origin) => origin.trim())
+    .filter(Boolean)
+);
+
+app.use(
+  cors({
+    origin(origin, callback) {
+      if (!origin || allowedOrigins.has(origin)) {
+        return callback(null, true);
+      }
+      return callback(new Error('Not allowed by CORS'));
+    },
+    credentials: true,
+  })
+);
+app.use(express.json({ limit: '1mb' }));
+app.use(express.urlencoded({ extended: true, limit: '1mb' }));
+app.use(cookieParser());
 
 setupSwagger(app);
 
@@ -22,13 +47,47 @@ app.get('/health', (_req, res) => {
   });
 });
 
+app.use('/api/auth', authRouter);
+app.use('/api/admin', adminRouter);
+
 app.use(notFoundHandler);
 app.use(errorHandler);
 
+let httpServer = null;
+
+async function shutdown(signal) {
+  console.log(`Received ${signal}. Shutting down gracefully...`);
+  try {
+    if (httpServer) {
+      await new Promise((resolve) => httpServer.close(resolve));
+    }
+    if (mongoose.connection.readyState !== 0) {
+      await mongoose.disconnect();
+    }
+  } catch (error) {
+    console.error('Error during graceful shutdown:', error.message);
+  } finally {
+    process.exit(0);
+  }
+}
+
 async function startServer() {
+  process.on('unhandledRejection', (reason) => {
+    console.error('Unhandled Promise Rejection:', reason);
+  });
+
+  process.on('uncaughtException', (error) => {
+    console.error('Uncaught Exception:', error);
+    shutdown('uncaughtException');
+  });
+
+  process.on('SIGINT', () => shutdown('SIGINT'));
+  process.on('SIGTERM', () => shutdown('SIGTERM'));
+
   try {
     await connectMongoDB();
-    app.listen(envConfig.port, () => {
+    await ensureDefaultAdmin();
+    httpServer = app.listen(envConfig.port, () => {
       console.log(`Server running on port ${envConfig.port} (${envConfig.nodeEnv})`);
     });
   } catch (error) {
@@ -37,6 +96,8 @@ async function startServer() {
   }
 }
 
-startServer();
+if (require.main === module) {
+  startServer();
+}
 
 module.exports = app;
