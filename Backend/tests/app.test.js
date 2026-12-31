@@ -2,10 +2,20 @@ const test = require('node:test');
 const assert = require('node:assert/strict');
 const express = require('express');
 
+const mongoose = require('mongoose');
 const envConfig = require('../configs/env_config');
 const { sendSuccess, sendError } = require('../configs/response');
 const { AppError, notFoundHandler, errorHandler } = require('../configs/error_handler');
 const { setupSwagger, buildOpenApiSpec } = require('../configs/swagger');
+const {
+  User,
+  RefreshToken,
+  PasswordResetToken,
+  Subscription,
+  WebhookEvent,
+  Website,
+  AuditRun,
+} = require('../models');
 
 function createMockRes() {
   return {
@@ -111,4 +121,59 @@ test('buildOpenApiSpec automatically discovers Express routes and params', () =>
   assert.equal(spec.paths['/api/v1/items/{itemId}'].post.parameters[0].name, 'itemId');
   assert.equal(spec.paths['/api-docs'], undefined);
   assert.equal(spec.paths['/api-docs.json'], undefined);
+});
+
+test('Mongoose models expose expected collection names and defaults', async () => {
+  assert.equal(User.collection.name, 'users');
+  assert.equal(RefreshToken.collection.name, 'refresh_tokens');
+  assert.equal(PasswordResetToken.collection.name, 'password_reset_tokens');
+  assert.equal(Subscription.collection.name, 'subscriptions');
+  assert.equal(WebhookEvent.collection.name, 'webhook_events');
+  assert.equal(Website.collection.name, 'websites');
+  assert.equal(AuditRun.collection.name, 'audit_runs');
+
+  const user = new User({
+    name: 'Test User',
+    email: 'TEST@EXAMPLE.COM',
+    passwordHash: 'hashed',
+  });
+  await user.validate();
+  assert.equal(user.email, 'test@example.com');
+  assert.equal(user.role, 'user');
+  assert.equal(user.currentPlan, 'free');
+
+  const website = new Website({
+    userId: new mongoose.Types.ObjectId(),
+    url: 'https://example.com',
+    domain: 'example.com',
+  });
+  await website.validate();
+  assert.equal(website.schedule, 'daily');
+  assert.equal(website.isActive, true);
+
+  const invalidWebsite = new Website({
+    userId: new mongoose.Types.ObjectId(),
+    url: 'https://example.com',
+    domain: 'example.com',
+    schedule: 'every-second',
+  });
+  await assert.rejects(() => invalidWebsite.validate());
+
+  const run = new AuditRun({
+    websiteId: website._id,
+    userId: user._id,
+    idempotencyKey: 'site:2026-12-31T12',
+    report: {
+      overallScore: 88,
+      categoryScores: { performance: 90, seo: 85, accessibility: 88, bestPractices: 89 },
+    },
+    aiSuggestions: {
+      status: 'completed',
+      model: 'openrouter/free',
+      recommendations: { seo: ['Add canonical tag'] },
+    },
+  });
+  await run.validate();
+  assert.equal(run.status, 'queued');
+  assert.equal(run.report.overallScore, 88);
 });
