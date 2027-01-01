@@ -1,6 +1,6 @@
 import { useEffect, useState } from 'react';
 import { Link } from 'react-router-dom';
-import { Globe, KeyRound, Loader2, ShieldCheck, Sparkles, Users } from 'lucide-react';
+import { Globe, KeyRound, Loader2, Sparkles, Users } from 'lucide-react';
 import * as websitesService from '../../../services/websites.service';
 import { useAuth } from '../../auth/context/useAuth';
 import AppShell from './AppShell';
@@ -80,19 +80,7 @@ export default function UserOverview() {
           </div>
         </section>
 
-        <section className="grid gap-4 sm:grid-cols-2 lg:grid-cols-3">
-          <div className="rounded-2xl border border-blue-100/80 bg-gradient-to-br from-white/90 to-blue-50/60 p-5 shadow-sm backdrop-blur-md">
-            <div className="flex items-center gap-3">
-              <div className="rounded-xl bg-blue-500/10 p-2.5 text-blue-600">
-                <ShieldCheck className="h-5 w-5" />
-              </div>
-              <div>
-                <p className="text-xs font-medium text-slate-500">Access Role</p>
-                <p className="text-base font-bold text-slate-900 capitalize">{user?.role}</p>
-              </div>
-            </div>
-          </div>
-
+        <section className="grid gap-4 sm:grid-cols-2">
           <div className="rounded-2xl border border-purple-100/80 bg-gradient-to-br from-white/90 to-purple-50/60 p-5 shadow-sm backdrop-blur-md">
             <div className="flex items-center gap-3">
               <div className="rounded-xl bg-purple-500/10 p-2.5 text-purple-600">
@@ -113,7 +101,7 @@ export default function UserOverview() {
             </p>
           </div>
 
-          <div className="rounded-2xl border border-pink-100/80 bg-gradient-to-br from-white/90 to-pink-50/60 p-5 shadow-sm backdrop-blur-md sm:col-span-2 lg:col-span-1">
+          <div className="rounded-2xl border border-pink-100/80 bg-gradient-to-br from-white/90 to-pink-50/60 p-5 shadow-sm backdrop-blur-md">
             <div className="flex items-center gap-3">
               <div className="rounded-xl bg-pink-500/10 p-2.5 text-pink-600">
                 <Globe className="h-5 w-5" />

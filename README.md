@@ -4,6 +4,33 @@ FlowPilot is a subscription SaaS application where users sign up, select a billi
 
 ---
 
+## Live Deployment & Test Credentials
+
+- **Live Frontend (Vercel):** https://flowpilot-saas-lime.vercel.app
+- **Live Backend (Render):** https://flowpilot-saas-w8zg.onrender.com
+- **Swagger API Docs:** https://flowpilot-saas-w8zg.onrender.com/api-docs
+- **Architecture & Security Docs:** [DECISIONS.md](DECISIONS.md) | [SECURITY.md](SECURITY.md)
+
+### Working Test Accounts (Zero Setup)
+
+| Role | Email | Password |
+| --- | --- | --- |
+| **User** (Standard SaaS flow) | `testuser@flowpilot.com` | `FlowPilot@1234` |
+| **Admin** (Admin panel at `/admin/users`) | `admin@flowpilot.com` | `Admin@12345` |
+
+*(You can also register a brand-new user account at `/signup`.)*
+
+### Stripe Test Mode Payment Details
+
+On **Billing & Plans** (`/billing`), clicking **Upgrade to Pro** or **Upgrade to Business** opens Stripe Hosted Checkout in **Test Mode**. Use Stripe's official test card:
+
+- **Card Number:** `4242 4242 4242 4242`
+- **Expiry:** Any future month/year (e.g. `12/28`)
+- **CVC:** Any 3 digits (e.g. `424`)
+- **Name / ZIP:** Any test value
+
+---
+
 ## Tech Stack
 
 | Layer | Technology |
@@ -416,5 +443,8 @@ flowpilot-saas/
 │   ├── index.html
 │   ├── package.json
 │   └── vite.config.js                   # Vite + React + Tailwind plugin config
+│   └── vercel.json                      # Vercel SPA rewrite rules
+├── DECISIONS.md                         # Architecture, trade-offs, scoring & scaling doc
+├── SECURITY.md                          # Security measures & known gaps
 └── README.md
 ```

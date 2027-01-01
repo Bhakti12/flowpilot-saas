@@ -7,34 +7,52 @@ const { User } = require('../models');
 async function ensureDefaultAdmin() {
   try {
     const existingAdmin = await User.exists({ role: 'admin' });
-    if (existingAdmin) {
-      return;
+    if (!existingAdmin) {
+      const email = (process.env.ADMIN_EMAIL || 'admin@flowpilot.com').trim().toLowerCase();
+      const password = process.env.ADMIN_PASSWORD || 'Admin@12345';
+      const name = process.env.ADMIN_NAME || 'FlowPilot Admin';
+      const passwordHash = await bcrypt.hash(password, envConfig.bcryptSaltRounds);
+
+      const existingUser = await User.findOne({ email });
+      if (existingUser) {
+        existingUser.role = 'admin';
+        existingUser.isDisabled = false;
+        existingUser.passwordHash = passwordHash;
+        existingUser.passwordHistory = [passwordHash];
+        await existingUser.save();
+      } else {
+        await User.create({
+          name,
+          email,
+          passwordHash,
+          passwordHistory: [passwordHash],
+          role: 'admin',
+          currentPlan: 'business',
+        });
+      }
+
+      console.log(`Seeded default admin account: ${email}`);
     }
 
-    const email = (process.env.ADMIN_EMAIL || 'admin@flowpilot.com').trim().toLowerCase();
-    const password = process.env.ADMIN_PASSWORD || 'Admin@12345';
-    const name = process.env.ADMIN_NAME || 'FlowPilot Admin';
-    const passwordHash = await bcrypt.hash(password, envConfig.bcryptSaltRounds);
+    const demoEmail = (process.env.DEMO_USER_EMAIL || 'testuser@flowpilot.com').trim().toLowerCase();
+    const existingDemoUser = await User.exists({ email: demoEmail });
+    if (!existingDemoUser) {
+      const demoPassword = process.env.DEMO_USER_PASSWORD || 'FlowPilot@1234';
+      const demoPasswordHash = await bcrypt.hash(demoPassword, envConfig.bcryptSaltRounds);
 
-    const existingUser = await User.findOne({ email });
-    if (existingUser) {
-      existingUser.role = 'admin';
-      existingUser.isDisabled = false;
-      existingUser.passwordHash = passwordHash;
-      await existingUser.save();
-    } else {
       await User.create({
-        name,
-        email,
-        passwordHash,
-        role: 'admin',
-        currentPlan: 'business',
+        name: 'FlowPilot Test User',
+        email: demoEmail,
+        passwordHash: demoPasswordHash,
+        passwordHistory: [demoPasswordHash],
+        role: 'user',
+        currentPlan: 'free',
       });
-    }
 
-    console.log(`Seeded default admin account: ${email}`);
+      console.log(`Seeded default test user account: ${demoEmail}`);
+    }
   } catch (error) {
-    console.error('Failed to ensure default admin:', error.message);
+    console.error('Failed to ensure default accounts:', error.message);
     throw error;
   }
 }
@@ -42,29 +60,7 @@ async function ensureDefaultAdmin() {
 async function seedAdmin() {
   try {
     await connectMongoDB();
-
-    const email = (process.env.ADMIN_EMAIL || 'admin@flowpilot.com').trim().toLowerCase();
-    const password = process.env.ADMIN_PASSWORD || 'Admin@12345';
-    const name = process.env.ADMIN_NAME || 'FlowPilot Admin';
-    const passwordHash = await bcrypt.hash(password, envConfig.bcryptSaltRounds);
-
-    const existing = await User.findOne({ email });
-    if (existing) {
-      existing.role = 'admin';
-      existing.isDisabled = false;
-      existing.passwordHash = passwordHash;
-      await existing.save();
-      console.log(`Updated existing admin user: ${email}`);
-    } else {
-      await User.create({
-        name,
-        email,
-        passwordHash,
-        role: 'admin',
-        currentPlan: 'business',
-      });
-      console.log(`Created admin user: ${email}`);
-    }
+    await ensureDefaultAdmin();
   } finally {
     if (mongoose.connection.readyState !== 0) {
       await mongoose.disconnect();

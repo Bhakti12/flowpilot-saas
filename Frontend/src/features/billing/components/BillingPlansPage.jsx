@@ -462,7 +462,9 @@ export default function BillingPlansPage() {
                         <span className="rounded-full bg-blue-500/10 px-2.5 py-0.5 font-semibold text-blue-700 capitalize">
                           {evt.eventType.replace('_', ' ')}
                         </span>
-                        <span className="font-mono text-slate-500">{evt.eventId}</span>
+                        <span className="text-slate-500 capitalize">
+                          {evt.provider === 'stripe' ? 'Stripe' : 'Test Gateway'}
+                        </span>
                       </div>
                       <span className="text-slate-500">
                         {new Date(evt.processedAt).toLocaleString()}
