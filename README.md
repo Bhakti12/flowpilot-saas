@@ -108,7 +108,7 @@ Copy-Item Backend/.env.example Backend/.env
 When `AI_PROVIDER=auto` (default), FlowPilot checks keys in order (`OpenRouter` → `Groq` → `Gemini` → built-in rule-based report analyzer):
 
 - **OpenRouter (free)**: Sign in at `https://openrouter.ai`, go to **Keys → Create Key**, set `OPENROUTER_API_KEY=` and `OPENROUTER_MODEL=meta-llama/llama-3.3-70b-instruct:free`.
-- **Groq (free tier)**: Sign in at `https://console.groq.com/keys`, create an API key, set `GROQ_API_KEY=` and `GROQ_MODEL=llama-3.3-70b-versatile`.
+- **Groq (free tier)**: Sign in at `https://console.groq.com/keys`, create an API key, set `GROQ_API_KEY=` and `GROQ_MODEL=openai/gpt-oss-20b` (or `openai/gpt-oss-120b`).
 - **Google Gemini (free tier)**: Create a key at `https://aistudio.google.com/apikey`, set `GEMINI_API_KEY=` and `GEMINI_MODEL=gemini-2.5-flash`.
 - **Ollama (local, zero API key)**: Install Ollama locally, run `ollama pull llama3.2`, set `AI_PROVIDER=ollama` and `OLLAMA_BASE_URL=http://127.0.0.1:11434`.
 - **Zero-setup fallback**: If no AI key is provided, FlowPilot analyzes the saved `AuditRun.report` JSON deterministically to produce **SEO**, **Speed**, **Accessibility**, and **Content** recommendations.

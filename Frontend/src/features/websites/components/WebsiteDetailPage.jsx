@@ -420,12 +420,6 @@ export default function WebsiteDetailPage() {
                             <ShieldCheck className="h-4 w-4 text-purple-600" />
                             <span>Core Web Vitals</span>
                           </h3>
-                          <span className="rounded-full bg-purple-500/10 px-2.5 py-0.5 text-[11px] font-semibold text-purple-700">
-                            Source:{' '}
-                            {report.coreWebVitals.source === 'pagespeed'
-                              ? 'PageSpeed Insights API'
-                              : 'Estimated (Mock)'}
-                          </span>
                         </div>
 
                         <div className="mt-4 grid grid-cols-2 gap-3 text-xs sm:grid-cols-5">

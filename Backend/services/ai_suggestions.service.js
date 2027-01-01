@@ -202,12 +202,14 @@ async function fetchJsonWithTimeout(url, options, timeoutMs = 20000) {
 
     if (!response.ok) {
       const text = await response.text().catch(() => '');
-      throw new Error(`AI provider error HTTP ${response.status}: ${text.slice(0, 200)}`);
+      const httpErr = new Error(`AI provider error HTTP ${response.status}: ${text.slice(0, 200)}`);
+      httpErr.statusCode = response.status;
+      throw httpErr;
     }
 
     return await response.json();
   } catch (error) {
-    if (error instanceof AiTransientError) {
+    if (error instanceof AiTransientError || typeof error?.statusCode === 'number') {
       throw error;
     }
     if (error?.name === 'AbortError') {
@@ -217,6 +219,58 @@ async function fetchJsonWithTimeout(url, options, timeoutMs = 20000) {
   } finally {
     clearTimeout(timerId);
   }
+}
+
+async function resolveAvailableGroqModel(preferredModel) {
+  try {
+    const listData = await fetchJsonWithTimeout('https://api.groq.com/openai/v1/models', {
+      method: 'GET',
+      headers: {
+        Authorization: `Bearer ${envConfig.ai.groqApiKey}`,
+      },
+    });
+    const candidates = (listData.data || [])
+      .map((item) => item.id)
+      .filter(
+        (id) =>
+          typeof id === 'string' &&
+          !/(whisper|guard|tts|embed|orpheus|safeguard)/i.test(id)
+      );
+
+    const priorityOrder = [
+      preferredModel,
+      'openai/gpt-oss-20b',
+      'openai/gpt-oss-120b',
+      'llama-3.1-8b-instant',
+      'llama-3.3-70b-versatile',
+    ];
+
+    for (const target of priorityOrder) {
+      if (target && candidates.includes(target)) {
+        return target;
+      }
+    }
+
+    return candidates[0] || preferredModel;
+  } catch (error) {
+    console.warn('aiSuggestions.resolveAvailableGroqModel failed:', error.message);
+    return preferredModel;
+  }
+}
+
+async function callGroqChat(modelName, prompt) {
+  return await fetchJsonWithTimeout('https://api.groq.com/openai/v1/chat/completions', {
+    method: 'POST',
+    headers: {
+      'Content-Type': 'application/json',
+      Authorization: `Bearer ${envConfig.ai.groqApiKey}`,
+    },
+    body: JSON.stringify({
+      model: modelName,
+      messages: [{ role: 'user', content: prompt }],
+      response_format: { type: 'json_object' },
+    }),
+  });
 }
 
 async function callProviderModel(provider, prompt) {
@@ -243,20 +297,25 @@ async function callProviderModel(provider, prompt) {
     }
 
     if (provider === 'groq') {
-      const data = await fetchJsonWithTimeout('https://api.groq.com/openai/v1/chat/completions', {
-        method: 'POST',
-        headers: {
-          'Content-Type': 'application/json',
-          Authorization: `Bearer ${envConfig.ai.groqApiKey}`,
-        },
-        body: JSON.stringify({
-          model: envConfig.ai.groqModel,
-          messages: [{ role: 'user', content: prompt }],
-          response_format: { type: 'json_object' },
-        }),
-      });
+      let modelUsed = envConfig.ai.groqModel;
+      let data;
+      try {
+        data = await callGroqChat(modelUsed, prompt);
+      } catch (groqErr) {
+        if (groqErr?.statusCode === 404 || groqErr?.statusCode === 400) {
+          const discoveredModel = await resolveAvailableGroqModel(modelUsed);
+          if (discoveredModel && discoveredModel !== modelUsed) {
+            modelUsed = discoveredModel;
+            data = await callGroqChat(modelUsed, prompt);
+          } else {
+            throw groqErr;
+          }
+        } else {
+          throw groqErr;
+        }
+      }
       return {
-        model: `groq:${envConfig.ai.groqModel}`,
+        model: `groq:${modelUsed}`,
         text: data.choices?.[0]?.message?.content || '',
       };
     }
@@ -310,9 +369,9 @@ async function sleep(ms) {
   return new Promise((resolve) => setTimeout(resolve, ms));
 }
 
-async function generateSuggestionsFromReport({ websiteUrl, report, maxRetries = 2 }) {
+async function generateSuggestionsFromReport({ websiteUrl, report, maxRetries = 2, provider: providerOverride }) {
   try {
-    const provider = getActiveAiProvider();
+    const provider = providerOverride || getActiveAiProvider();
 
     if (provider === 'mock') {
       return generateRuleBasedSuggestions(websiteUrl, report);
@@ -343,11 +402,8 @@ async function generateSuggestionsFromReport({ websiteUrl, report, maxRetries = 
       }
     }
 
-    const fallback = generateRuleBasedSuggestions(websiteUrl, report);
-    return {
-      ...fallback,
-      summary: `${fallback.summary} (AI provider fallback used: ${lastError?.message || 'unavailable'})`,
-    };
+    console.warn('AI provider fallback used:', lastError?.message || 'unavailable');
+    return generateRuleBasedSuggestions(websiteUrl, report);
   } catch (error) {
     console.error('aiSuggestions.generateSuggestionsFromReport failed:', error.message);
     return {

@@ -237,3 +237,69 @@ test('websiteService.regenerateRunAiSuggestions enforces Pro/Business plan and a
   assert.equal(regenerated.aiSuggestions.status, 'completed');
   assert.ok(regenerated.aiSuggestions.recommendations.speed.length > 0);
 });
+
+test('aiSuggestionsService discovers an available Groq model on 404 model_not_found', async (t) => {
+  const envConfig = require('../configs/env_config');
+
+  let chatCalls = 0;
+  t.mock.method(globalThis, 'fetch', async (url) => {
+    const urlStr = String(url);
+    if (urlStr.endsWith('/openai/v1/models')) {
+      return {
+        ok: true,
+        status: 200,
+        async json() {
+          return {
+            data: [{ id: 'whisper-large-v3' }, { id: 'llama-3.1-8b-instant' }],
+          };
+        },
+      };
+    }
+
+    chatCalls += 1;
+    if (chatCalls === 1) {
+      return {
+        ok: false,
+        status: 404,
+        async text() {
+          return '{"error":{"code":"model_not_found"}}';
+        },
+      };
+    }
+
+    return {
+      ok: true,
+      status: 200,
+      async json() {
+        return {
+          choices: [
+            {
+              message: {
+                content: JSON.stringify({
+                  summary: 'Groq discovered model worked.',
+                  recommendations: {
+                    seo: ['Add robots.txt'],
+                    speed: ['Optimize TTFB'],
+                    accessibility: ['Fix H1'],
+                    content: ['Update title'],
+                  },
+                }),
+              },
+            },
+          ],
+        };
+      },
+    };
+  });
+
+  assert.ok(envConfig.ai.groqModel);
+  const res = await aiSuggestionsService.generateSuggestionsFromReport({
+    websiteUrl: 'https://example.com',
+    report: SAMPLE_REPORT,
+    provider: 'groq',
+  });
+
+  assert.equal(res.status, 'completed');
+  assert.equal(res.model, 'groq:llama-3.1-8b-instant');
+  assert.equal(res.summary, 'Groq discovered model worked.');
+});
